@@ -1,0 +1,31 @@
+{
+  "name": "collabstudio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "bun --filter '@collabstudio/*' dev",
+    "dev:api": "bun --filter @collabstudio/api dev",
+    "dev:web": "bun --filter @collabstudio/web dev",
+    "typecheck": "bun --filter '@collabstudio/*' typecheck",
+    "build": "bun --filter '@collabstudio/*' build",
+    "test": "vitest run",
+    "db:migrate:local": "bun --filter @collabstudio/api db:migrate:local"
+  },
+  "overrides": {
+    "yjs": "^13.6.27",
+    "y-prosemirror": "^1.3.4",
+    "y-protocols": "^1.0.6",
+    "lib0": "^0.2.104",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
+  }
+}

@@ -1,0 +1,18 @@
+name = "collabstudio-api"
+main = "src/index.ts"
+compatibility_date = "2025-05-01"
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "collabstudio-db"
+database_id = "local-dev-db"
+migrations_dir = "migrations"
+
+[[durable_objects.bindings]]
+name = "COLLAB_ROOM"
+class_name = "CollabRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["CollabRoom"]
