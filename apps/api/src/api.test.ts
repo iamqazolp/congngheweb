@@ -1,0 +1,215 @@
+import { describe, expect, it } from 'vitest';
+import * as encoding from 'lib0/encoding';
+import * as decoding from 'lib0/decoding';
+import * as syncProtocol from 'y-protocols/sync';
+import * as awarenessProtocol from 'y-protocols/awareness';
+import * as Y from 'yjs';
+import {
+  canComment,
+  canEdit,
+  decodeRoomEventPayload,
+  encodeRoomEventFrame,
+  maxRole,
+  MSG_AWARENESS,
+  MSG_ROOM_EVENT,
+  MSG_SYNC,
+  seedYDocFromTemplate,
+  unwrapWireFrame,
+  wrapWireFrame,
+} from '@collabstudio/shared';
+import {
+  base64ToBytes,
+  bytesToBase64,
+  generateSessionToken,
+  generateShareToken,
+  hashPassword,
+  pickAvatarColor,
+  sha256Hex,
+  timingSafeEqual,
+  toUint8Array,
+  verifyPassword,
+} from './lib/crypto';
+import { summarizeYjsState } from './lib/db';
+
+describe('crypto helpers', () => {
+  it('hashes and verifies passwords with PBKDF2-SHA256 and random salts', async () => {
+    const first = await hashPassword('CorrectHorseBatteryStaple!');
+    const second = await hashPassword('CorrectHorseBatteryStaple!');
+
+    expect(first.salt).not.toBe(second.salt);
+    expect(first.hash).not.toBe(second.hash);
+    expect(first.hash).toHaveLength(64);
+    expect(first.salt).toHaveLength(32);
+
+    expect(await verifyPassword('CorrectHorseBatteryStaple!', first.hash, first.salt)).toBe(true);
+    expect(await verifyPassword('WrongPassword!', first.hash, first.salt)).toBe(false);
+    expect(await verifyPassword('CorrectHorseBatteryStaple!', 'badhex', first.salt)).toBe(false);
+  });
+
+  it('performs constant-time byte comparison', () => {
+    const a = new Uint8Array([1, 2, 3, 4]);
+    const b = new Uint8Array([1, 2, 3, 4]);
+    const c = new Uint8Array([1, 2, 3, 5]);
+    const d = new Uint8Array([1, 2, 3]);
+
+    expect(timingSafeEqual(a, b)).toBe(true);
+    expect(timingSafeEqual(a, c)).toBe(false);
+    expect(timingSafeEqual(a, d)).toBe(false);
+  });
+
+  it('generates opaque session and share tokens and hashes deterministically', async () => {
+    const sessionA = generateSessionToken();
+    const sessionB = generateSessionToken();
+    expect(sessionA).not.toBe(sessionB);
+    expect(sessionA.length).toBeGreaterThanOrEqual(40);
+    expect(sessionA).not.toMatch(/[+/=]/);
+
+    const share = generateShareToken();
+    expect(share.length).toBeGreaterThanOrEqual(28);
+    expect(share).not.toMatch(/[+/=]/);
+
+    const digestA = await sha256Hex(sessionA);
+    const digestB = await sha256Hex(sessionA);
+    const digestC = await sha256Hex(sessionB);
+    expect(digestA).toBe(digestB);
+    expect(digestA).not.toBe(digestC);
+    expect(digestA).toHaveLength(64);
+  });
+
+  it('round-trips binary payloads through base64 and toUint8Array', () => {
+    const sample = new Uint8Array([0, 1, 2, 127, 128, 254, 255]);
+    const b64 = bytesToBase64(sample);
+    expect(base64ToBytes(b64)).toEqual(sample);
+    expect(toUint8Array(sample)).toEqual(sample);
+    expect(toUint8Array(sample.buffer)).toEqual(sample);
+    expect(toUint8Array(Array.from(sample))).toEqual(sample);
+    expect(toUint8Array(b64)).toEqual(sample);
+    expect(toUint8Array(null)).toEqual(new Uint8Array(0));
+  });
+
+  it('picks deterministic valid hex avatar colors', () => {
+    const c1 = pickAvatarColor('alice');
+    const c2 = pickAvatarColor('alice');
+    expect(c1).toBe(c2);
+    expect(c1).toMatch(/^#[0-9a-fA-F]{6}$/);
+  });
+});
+
+describe('Yjs templates & state summaries', () => {
+  it('summarizes doc, pptx, and whiteboard templates accurately', () => {
+    const doc = new Y.Doc();
+    seedYDocFromTemplate(doc, 'doc', 'meeting-notes');
+    const docSummary = summarizeYjsState(Y.encodeStateAsUpdate(doc), 'doc');
+    expect(docSummary).toMatch(/^\d+ words?$/);
+
+    const deck = new Y.Doc();
+    seedYDocFromTemplate(deck, 'pptx', 'pitch-deck');
+    expect(summarizeYjsState(Y.encodeStateAsUpdate(deck), 'pptx')).toBe('4 slides');
+
+    const wb = new Y.Doc();
+    seedYDocFromTemplate(wb, 'whiteboard', 'retro-board');
+    expect(summarizeYjsState(Y.encodeStateAsUpdate(wb), 'whiteboard')).toMatch(/^\d+ objects?$/);
+  });
+
+  it('handles empty state summaries cleanly', () => {
+    expect(summarizeYjsState(new Uint8Array(0), 'doc')).toBe('Empty document');
+    expect(summarizeYjsState(new Uint8Array(0), 'pptx')).toBe('Empty deck');
+    expect(summarizeYjsState(new Uint8Array(0), 'whiteboard')).toBe('Empty canvas');
+  });
+});
+
+describe('Yjs wire protocol & RBAC helpers', () => {
+  it('syncs two Y.Doc instances using CollabRoom wire framing', () => {
+    const client = new Y.Doc();
+    const server = new Y.Doc();
+    client.getText('body').insert(0, 'Hello CollabStudio');
+
+    // Client sends SyncStep1
+    const s1Enc = encoding.createEncoder();
+    encoding.writeVarUint(s1Enc, MSG_SYNC);
+    syncProtocol.writeSyncStep1(s1Enc, server);
+    const s1Frame = unwrapWireFrame(encoding.toUint8Array(s1Enc));
+    expect(s1Frame?.type).toBe(MSG_SYNC);
+
+    // Client replies with SyncStep2
+    const s2Enc = encoding.createEncoder();
+    encoding.writeVarUint(s2Enc, MSG_SYNC);
+    const s1Dec = decoding.createDecoder(s1Frame!.payload);
+    expect(decoding.readVarUint(s1Dec)).toBe(syncProtocol.messageYjsSyncStep1);
+    syncProtocol.readSyncStep1(s1Dec, s2Enc, client);
+
+    // Server applies SyncStep2
+    const s2Frame = unwrapWireFrame(encoding.toUint8Array(s2Enc));
+    const s2Dec = decoding.createDecoder(s2Frame!.payload);
+    expect(decoding.readVarUint(s2Dec)).toBe(syncProtocol.messageYjsSyncStep2);
+    const update = decoding.readVarUint8Array(s2Dec);
+    Y.applyUpdate(server, update);
+
+    expect(server.getText('body').toString()).toBe('Hello CollabStudio');
+  });
+
+  it('encodes awareness state removal on disconnect', () => {
+    const docA = new Y.Doc();
+    const docB = new Y.Doc();
+    const awA = new awarenessProtocol.Awareness(docA);
+    const awB = new awarenessProtocol.Awareness(docB);
+
+    awA.setLocalState({ user: { name: 'Alice', color: '#1D4ED8' } });
+    const addBytes = wrapWireFrame(
+      MSG_AWARENESS,
+      awarenessProtocol.encodeAwarenessUpdate(awA, [docA.clientID]),
+    );
+    const addFrame = unwrapWireFrame(addBytes);
+    expect(addFrame?.type).toBe(MSG_AWARENESS);
+    awarenessProtocol.applyAwarenessUpdate(awB, addFrame!.payload, 'test');
+    expect(awB.getStates().has(docA.clientID)).toBe(true);
+
+    // Simulate DO cleanupSocketAwareness
+    awarenessProtocol.removeAwarenessStates(awA, [docA.clientID], 'ws-close');
+    const rmBytes = wrapWireFrame(
+      MSG_AWARENESS,
+      awarenessProtocol.encodeAwarenessUpdate(awA, [docA.clientID]),
+    );
+    const rmFrame = unwrapWireFrame(rmBytes);
+    awarenessProtocol.applyAwarenessUpdate(awB, rmFrame!.payload, 'test');
+    expect(awB.getStates().has(docA.clientID)).toBe(false);
+  });
+
+  it('encodes and decodes room events including snapshot_restored', () => {
+    const frame = encodeRoomEventFrame({
+      type: 'snapshot_restored',
+      snapshotId: 'snap-1',
+      label: 'Initial draft',
+      restoredBy: 'u1',
+      restoredByName: 'Alice',
+      timestamp: 123456,
+    });
+    expect(frame[0]).toBe(MSG_ROOM_EVENT);
+    const unwrapped = unwrapWireFrame(frame);
+    const decoded = decodeRoomEventPayload(unwrapped!.payload);
+    expect(decoded).toEqual({
+      type: 'snapshot_restored',
+      snapshotId: 'snap-1',
+      label: 'Initial draft',
+      restoredBy: 'u1',
+      restoredByName: 'Alice',
+      timestamp: 123456,
+    });
+  });
+
+  it('resolves RBAC privileges accurately', () => {
+    expect(canEdit('owner')).toBe(true);
+    expect(canEdit('editor')).toBe(true);
+    expect(canEdit('commenter')).toBe(false);
+    expect(canEdit('viewer')).toBe(false);
+
+    expect(canComment('owner')).toBe(true);
+    expect(canComment('editor')).toBe(true);
+    expect(canComment('commenter')).toBe(true);
+    expect(canComment('viewer')).toBe(false);
+
+    expect(maxRole('viewer', 'editor')).toBe('editor');
+    expect(maxRole('owner', 'viewer')).toBe('owner');
+    expect(maxRole(null, 'viewer')).toBe('viewer');
+  });
+});
