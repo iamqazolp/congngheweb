@@ -1,0 +1,51 @@
+/* CollabStudio Infinite Canvas Whiteboard Styles */
+
+.wb-canvas-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--color-canvas);
+  user-select: none;
+  touch-action: none;
+}
+
+.wb-cursor-default {
+  cursor: default;
+}
+
+.wb-cursor-grab {
+  cursor: grab;
+}
+
+.wb-cursor-grabbing {
+  cursor: grabbing;
+}
+
+.wb-cursor-crosshair {
+  cursor: crosshair;
+}
+
+.wb-cursor-move {
+  cursor: move;
+}
+
+.wb-inline-editor {
+  width: 100%;
+  height: 100%;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-family: var(--font-sans);
+  line-height: 1.35;
+  color: var(--color-ink);
+  overflow: hidden;
+}
+
+.wb-range-input {
+  width: 100%;
+  height: 4px;
+  accent-color: var(--color-brand);
+  cursor: pointer;
+}
