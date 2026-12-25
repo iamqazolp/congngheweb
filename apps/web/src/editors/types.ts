@@ -7,8 +7,10 @@ export interface EditorExportHandle {
   exportPptx?: () => Promise<void>;
   exportPng?: () => Promise<void>;
   exportSvg?: () => Promise<void>;
+  exportDocx?: () => Promise<void>;
   exportMarkdown?: () => string;
   exportHtml?: () => string;
+  getSelectedText?: () => string;
   presentFullscreen?: () => void;
 }
 
