@@ -132,6 +132,12 @@ export function generateShareToken(): string {
   return bytesToBase64Url(bytes);
 }
 
+export function generateOtpCode(): string {
+  const arr = crypto.getRandomValues(new Uint32Array(1));
+  const num = arr[0] % 1_000_000;
+  return String(num).padStart(6, '0');
+}
+
 export function pickAvatarColor(seed: string): string {
   let hash = 0;
   for (let i = 0; i < seed.length; i++) {

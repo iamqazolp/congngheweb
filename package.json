@@ -12,9 +12,14 @@
     "dev:api": "bun --filter @collabstudio/api dev",
     "dev:web": "bun --filter @collabstudio/web dev",
     "typecheck": "bun --filter '@collabstudio/*' typecheck",
-    "build": "bun --filter '@collabstudio/*' build",
+    "build": "bun --filter @collabstudio/shared build && bun --filter @collabstudio/web build && bun --filter @collabstudio/api build",
     "test": "vitest run",
-    "db:migrate:local": "bun --filter @collabstudio/api db:migrate:local"
+    "test:e2e": "python3 scripts/e2e-verify.py",
+    "db:migrate:local": "bun --filter @collabstudio/api db:migrate:local",
+    "db:migrate:remote": "bun --filter @collabstudio/api db:migrate:remote",
+    "cf:login": "bun run --cwd apps/api cf:login",
+    "cf:d1:create": "bun run --cwd apps/api cf:d1:create",
+    "deploy": "bun --filter @collabstudio/web build && bun --filter @collabstudio/api deploy"
   },
   "overrides": {
     "yjs": "^13.6.27",

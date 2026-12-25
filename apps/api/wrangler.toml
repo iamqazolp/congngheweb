@@ -3,10 +3,14 @@ main = "src/index.ts"
 compatibility_date = "2025-05-01"
 compatibility_flags = ["nodejs_compat"]
 
+routes = [
+  { pattern = "collab.aurelionsol.io.vn", custom_domain = true }
+]
+
 [[d1_databases]]
 binding = "DB"
 database_name = "collabstudio-db"
-database_id = "local-dev-db"
+database_id = "37083385-af83-4ca2-be86-9e658211d7f0"
 migrations_dir = "migrations"
 
 [[durable_objects.bindings]]
@@ -16,3 +20,13 @@ class_name = "CollabRoom"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["CollabRoom"]
+
+[assets]
+directory = "../web/dist"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/ws/*"]
+
+# Optional Cloudflare R2 bucket for large image uploads (falls back to inline data URLs when unset):
+# [[r2_buckets]]
+# binding = "MEDIA"
+# bucket_name = "collabstudio-media"
