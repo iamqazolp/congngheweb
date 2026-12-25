@@ -14,6 +14,7 @@ import {
   Circle,
   Copy,
   Diamond,
+  Eraser,
   Eye,
   Hand,
   Maximize2,
@@ -38,10 +39,12 @@ import {
   type WbTool,
   type WbViewport,
 } from '@collabstudio/shared';
+import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import type { BaseEditorProps } from '../types';
 import {
   boundsIntersect,
+  doesSegmentHitElement,
   downloadWhiteboardPng,
   downloadWhiteboardSvg,
   getCombinedBounds,
@@ -93,6 +96,7 @@ type InteractionState =
     }
   | {
       kind: 'move';
+      pointerId: number;
       startWorldX: number;
       startWorldY: number;
       originals: Map<string, WbElement>;
@@ -122,6 +126,12 @@ type InteractionState =
       startWorldX: number;
       startWorldY: number;
       points: WbPoint[];
+    }
+  | {
+      kind: 'erase';
+      lastWorldX: number;
+      lastWorldY: number;
+      erasedIds: Set<string>;
     };
 
 const docKeyMap = new WeakMap<Y.Doc, number>();
@@ -213,7 +223,7 @@ function extractRemotePresence(provider: BaseEditorProps['provider']): RemotePre
 }
 
 const TOOL_ITEMS: Array<{
-  id: Exclude<WbTool, 'eraser'>;
+  id: WbTool;
   label: string;
   shortcut: string;
   icon: typeof MousePointer2;
@@ -221,6 +231,7 @@ const TOOL_ITEMS: Array<{
   { id: 'select', label: 'Select', shortcut: 'V', icon: MousePointer2 },
   { id: 'hand', label: 'Hand (Pan)', shortcut: 'H', icon: Hand },
   { id: 'pen', label: 'Pen', shortcut: 'P', icon: PenLine },
+  { id: 'eraser', label: 'Eraser', shortcut: 'E', icon: Eraser },
   { id: 'rect', label: 'Rectangle', shortcut: 'R', icon: Square },
   { id: 'ellipse', label: 'Ellipse', shortcut: 'O', icon: Circle },
   { id: 'diamond', label: 'Diamond', shortcut: 'D', icon: Diamond },
@@ -260,19 +271,22 @@ function WhiteboardEditorInner({
   const undoManagerRef = useRef<Y.UndoManager | null>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const inlineTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const editingOpenedAtRef = useRef<number>(0);
   const documentTitleRef = useRef(documentTitle);
   documentTitleRef.current = documentTitle;
 
   const [elements, setElements] = useState<WbElement[]>(() =>
     readElements(elementsMap, orderArray),
   );
-  const [tool, setTool] = useState<Exclude<WbTool, 'eraser'>>(editable ? 'select' : 'hand');
+  const [tool, setTool] = useState<WbTool>(editable ? 'select' : 'hand');
   const [spacePressed, setSpacePressed] = useState(false);
   const [viewport, setViewport] = useState<WbViewport>({ x: 0, y: 0, zoom: 1 });
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftElement, setDraftElement] = useState<WbElement | null>(null);
   const [marqueeBounds, setMarqueeBounds] = useState<Bounds | null>(null);
+  const [eraserCursor, setEraserCursor] = useState<WbPoint | null>(null);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [remotes, setRemotes] = useState<RemotePresence[]>(() => extractRemotePresence(provider));
@@ -296,8 +310,35 @@ function WhiteboardEditorInner({
       setTool('hand');
       setSelectedIds([]);
       setEditingId(null);
+      setEraserCursor(null);
     }
   }, [editable]);
+
+  // Reliably focus the inline HTML overlay textarea and place caret at end whenever editing starts
+  useEffect(() => {
+    if (!editingId) return;
+    const focusAtEnd = () => {
+      const ta = inlineTextareaRef.current;
+      if (ta) {
+        ta.focus();
+        const len = ta.value.length;
+        ta.setSelectionRange(len, len);
+      }
+    };
+    focusAtEnd();
+    const raf = window.requestAnimationFrame(() => {
+      if (inlineTextareaRef.current && document.activeElement !== inlineTextareaRef.current) {
+        focusAtEnd();
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [editingId]);
+
+  useEffect(() => {
+    if (tool !== 'eraser') {
+      setEraserCursor(null);
+    }
+  }, [tool]);
 
   // Sync Y.Doc elements/order -> React state
   useEffect(() => {
@@ -431,6 +472,7 @@ function WhiteboardEditorInner({
   const commitElement = useCallback(
     (el: WbElement, appendToOrder = false) => {
       if (!editable) return;
+      hasAutoFitRef.current = true;
       ydoc.transact(() => {
         elementsMap.set(el.id, el);
         if (appendToOrder && !orderArray.toArray().includes(el.id)) {
@@ -579,6 +621,21 @@ function WhiteboardEditorInner({
         return;
       }
 
+      if (e.key === 'Enter' && editable && selectedIdsRef.current.length === 1) {
+        const targetEl = elementsRef.current.find((el) => el.id === selectedIdsRef.current[0]);
+        if (
+          targetEl &&
+          targetEl.type !== 'pen' &&
+          targetEl.type !== 'line' &&
+          targetEl.type !== 'arrow'
+        ) {
+          e.preventDefault();
+          editingOpenedAtRef.current = performance.now();
+          setEditingId(targetEl.id);
+          return;
+        }
+      }
+
       if (e.key === 'Escape') {
         setSelectedIds([]);
         setEditingId(null);
@@ -588,10 +645,11 @@ function WhiteboardEditorInner({
 
       if (!editable || e.metaKey || e.ctrlKey || e.altKey) return;
 
-      const keyMap: Record<string, Exclude<WbTool, 'eraser'>> = {
+      const keyMap: Record<string, WbTool> = {
         v: 'select',
         h: 'hand',
         p: 'pen',
+        e: 'eraser',
         r: 'rect',
         o: 'ellipse',
         d: 'diamond',
@@ -657,6 +715,38 @@ function WhiteboardEditorInner({
 
   const activeTool = spacePressed || !editable ? 'hand' : tool;
 
+  const eraseAlongSegment = useCallback(
+    (from: WbPoint, to: WbPoint, alreadyErased: Set<string>) => {
+      if (!editable) return;
+      const radius = 12 / viewportRef.current.zoom;
+      const hitIds: string[] = [];
+      for (const el of elementsRef.current) {
+        if (alreadyErased.has(el.id)) continue;
+        if (doesSegmentHitElement(from, to, el, radius)) {
+          hitIds.push(el.id);
+          alreadyErased.add(el.id);
+        }
+      }
+      if (hitIds.length === 0) return;
+
+      const hitSet = new Set(hitIds);
+      ydoc.transact(() => {
+        for (const id of hitIds) {
+          elementsMap.delete(id);
+        }
+        const remaining = orderArray.toArray().filter((id) => !hitSet.has(id));
+        orderArray.delete(0, orderArray.length);
+        if (remaining.length > 0) {
+          orderArray.insert(0, remaining);
+        }
+      }, LOCAL_ORIGIN);
+
+      setSelectedIds((prev) => prev.filter((id) => !hitSet.has(id)));
+      setEditingId((prev) => (prev && hitSet.has(prev) ? null : prev));
+    },
+    [editable, ydoc, elementsMap, orderArray],
+  );
+
   const handleCanvasPointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
     if (editingId) {
       setEditingId(null);
@@ -679,6 +769,20 @@ function WhiteboardEditorInner({
 
     const world = screenToWorld(e.clientX, e.clientY);
 
+    if (activeTool === 'eraser') {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const erasedIds = new Set<string>();
+      interactionRef.current = {
+        kind: 'erase',
+        lastWorldX: world.x,
+        lastWorldY: world.y,
+        erasedIds,
+      };
+      setEraserCursor(world);
+      eraseAlongSegment(world, world, erasedIds);
+      return;
+    }
+
     if (activeTool === 'select') {
       // Clicked empty canvas -> marquee selection
       if (!e.shiftKey) {
@@ -697,6 +801,7 @@ function WhiteboardEditorInner({
     }
 
     if (activeTool === 'sticky') {
+      e.preventDefault();
       const id = generateId('sticky');
       const el: WbElement = {
         id,
@@ -715,12 +820,14 @@ function WhiteboardEditorInner({
       };
       commitElement(el, true);
       setSelectedIds([id]);
+      editingOpenedAtRef.current = performance.now();
       setEditingId(id);
       setTool('select');
       return;
     }
 
     if (activeTool === 'text') {
+      e.preventDefault();
       const id = generateId('text');
       const el: WbElement = {
         id,
@@ -739,6 +846,7 @@ function WhiteboardEditorInner({
       };
       commitElement(el, true);
       setSelectedIds([id]);
+      editingOpenedAtRef.current = performance.now();
       setEditingId(id);
       setTool('select');
       return;
@@ -778,11 +886,28 @@ function WhiteboardEditorInner({
     setDraftElement(initialDraft);
   };
 
-  const handleElementPointerDown = (e: ReactPointerEvent<SVGGElement>, el: WbElement) => {
+    const handleElementPointerDown = (e: ReactPointerEvent<SVGGElement>, el: WbElement) => {
     if (activeTool === 'hand' || e.button === 1 || !editable) return;
     if (activeTool !== 'select') return;
 
     e.stopPropagation();
+
+    // Double-click on editable text/sticky/shape opens inline editor immediately without starting drag
+    if (
+      e.detail >= 2 &&
+      el.type !== 'pen' &&
+      el.type !== 'line' &&
+      el.type !== 'arrow' &&
+      el.type !== 'image'
+    ) {
+      e.preventDefault();
+      setSelectedIds([el.id]);
+      editingOpenedAtRef.current = performance.now();
+      setEditingId(el.id);
+      interactionRef.current = { kind: 'none' };
+      return;
+    }
+
     const world = screenToWorld(e.clientX, e.clientY);
     let nextSelected: string[];
 
@@ -804,11 +929,9 @@ function WhiteboardEditorInner({
       if (found) originals.set(id, { ...found, points: found.points?.map((p) => ({ ...p })) });
     }
 
-    const svg = e.currentTarget.ownerSVGElement;
-    if (svg) svg.setPointerCapture(e.pointerId);
-
     interactionRef.current = {
       kind: 'move',
+      pointerId: e.pointerId,
       startWorldX: world.x,
       startWorldY: world.y,
       originals,
@@ -842,8 +965,19 @@ function WhiteboardEditorInner({
     const world = screenToWorld(e.clientX, e.clientY);
     broadcastCursorThrottled(world);
 
+    if (activeTool === 'eraser') {
+      setEraserCursor(world);
+    }
+
     const state = interactionRef.current;
     if (state.kind === 'none') return;
+
+    if (state.kind === 'erase') {
+      eraseAlongSegment({ x: state.lastWorldX, y: state.lastWorldY }, world, state.erasedIds);
+      state.lastWorldX = world.x;
+      state.lastWorldY = world.y;
+      return;
+    }
 
     if (state.kind === 'pan') {
       setViewport((prev) => ({
@@ -868,8 +1002,15 @@ function WhiteboardEditorInner({
     if (state.kind === 'move') {
       const dx = world.x - state.startWorldX;
       const dy = world.y - state.startWorldY;
-      if (!state.moved && Math.hypot(dx, dy) < 2) return;
-      state.moved = true;
+      if (!state.moved) {
+        if (Math.hypot(dx, dy) < 3) return;
+        state.moved = true;
+        try {
+          e.currentTarget.setPointerCapture(state.pointerId);
+        } catch {
+          // Pointer may already be released
+        }
+      }
 
       ydoc.transact(() => {
         const now = Date.now();
@@ -1016,6 +1157,7 @@ function WhiteboardEditorInner({
 
   const handlePointerLeave = () => {
     broadcastCursorThrottled(null);
+    setEraserCursor(null);
   };
 
   const selectedElements = useMemo(
@@ -1077,8 +1219,10 @@ function WhiteboardEditorInner({
     const handleDoubleClick = (e: React.MouseEvent<SVGGElement>) => {
       if (!editable || isDraft) return;
       if (el.type === 'pen' || el.type === 'line' || el.type === 'arrow') return;
+      e.preventDefault();
       e.stopPropagation();
       setSelectedIds([el.id]);
+      editingOpenedAtRef.current = performance.now();
       setEditingId(el.id);
     };
 
@@ -1331,6 +1475,35 @@ function WhiteboardEditorInner({
       );
     }
 
+    if (el.type === 'image') {
+      const b = getElementBounds(el);
+      return (
+        <g key={el.id} {...commonProps}>
+          <rect
+            x={b.x}
+            y={b.y}
+            width={b.width}
+            height={b.height}
+            rx={6}
+            fill="#F8FAFC"
+            stroke="#CBD5E1"
+            strokeWidth={1}
+          />
+          {el.src && (
+            <image
+              x={b.x}
+              y={b.y}
+              width={b.width}
+              height={b.height}
+              href={el.src}
+              preserveAspectRatio="xMidYMid meet"
+              pointerEvents="none"
+            />
+          )}
+        </g>
+      );
+    }
+
     // text
     const b = getElementBounds(el);
     return (
@@ -1358,12 +1531,104 @@ function WhiteboardEditorInner({
     );
   };
 
+  const insertImageFile = useCallback(
+    async (file: File, clientX?: number, clientY?: number) => {
+      if (!editable || !file.type.startsWith('image/')) return;
+      try {
+        const uploaded = await api.uploadMedia(file);
+        const dims = await new Promise<{ w: number; h: number }>((resolve) => {
+          const img = new Image();
+          img.onload = () => {
+            const maxDim = 360;
+            const ratio = Math.min(1, maxDim / Math.max(img.naturalWidth || 320, img.naturalHeight || 240));
+            resolve({
+              w: Math.max(120, Math.round((img.naturalWidth || 320) * ratio)),
+              h: Math.max(90, Math.round((img.naturalHeight || 240) * ratio)),
+            });
+          };
+          img.onerror = () => resolve({ w: 320, h: 220 });
+          img.src = uploaded.url;
+        });
+
+        let worldPos: WbPoint;
+        if (clientX !== undefined && clientY !== undefined) {
+          worldPos = screenToWorld(clientX, clientY);
+        } else {
+          const rect = containerRef.current?.getBoundingClientRect();
+          const cx = rect ? rect.left + rect.width / 2 : 400;
+          const cy = rect ? rect.top + rect.height / 2 : 300;
+          worldPos = screenToWorld(cx, cy);
+        }
+
+        const id = generateId('image');
+        commitElement(
+          {
+            id,
+            type: 'image',
+            x: worldPos.x - dims.w / 2,
+            y: worldPos.y - dims.h / 2,
+            width: dims.w,
+            height: dims.h,
+            stroke: '#CBD5E1',
+            fill: '#FFFFFF',
+            strokeWidth: 1,
+            opacity: 1,
+            src: uploaded.url,
+            text: file.name,
+            updatedAt: Date.now(),
+          },
+          true,
+        );
+        setSelectedIds([id]);
+        setTool('select');
+      } catch {
+        // Ignore rejected upload
+      }
+    },
+    [commitElement, editable, screenToWorld],
+  );
+
+  // Paste image onto whiteboard from clipboard
+  useEffect(() => {
+    if (!editable) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      const items = Array.from(e.clipboardData?.items ?? []);
+      const imgItem = items.find((it) => it.type.startsWith('image/'));
+      if (!imgItem) return;
+      const file = imgItem.getAsFile();
+      if (!file) return;
+      e.preventDefault();
+      void insertImageFile(file);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [editable, insertImageFile]);
+
   const editingElement = editingId ? elements.find((el) => el.id === editingId) ?? null : null;
   const editingBounds = editingElement ? getElementBounds(editingElement) : null;
   const invZoom = 1 / viewport.zoom;
 
   return (
-    <div ref={containerRef} className="wb-canvas-shell">
+    <div
+      ref={containerRef}
+      className="wb-canvas-shell"
+      onDragOver={(e) => {
+        if (editable && e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+        }
+      }}
+      onDrop={(e) => {
+        if (!editable) return;
+        const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith('image/'));
+        if (files.length === 0) return;
+        e.preventDefault();
+        for (const file of files) {
+          void insertImageFile(file, e.clientX, e.clientY);
+        }
+      }}
+    >
       {/* Main Infinite SVG Canvas */}
       <svg
         className={cn('block h-full w-full', canvasCursorClass)}
@@ -1498,55 +1763,18 @@ function WhiteboardEditorInner({
             />
           )}
 
-          {/* Inline Text / Sticky / Shape Label Editor */}
-          {editable && editingElement && editingBounds && (
-            <foreignObject
-              x={
-                editingElement.type === 'sticky'
-                  ? editingBounds.x + 12
-                  : editingElement.type === 'text'
-                    ? editingBounds.x
-                    : editingBounds.x + 10
-              }
-              y={
-                editingElement.type === 'sticky'
-                  ? editingBounds.y + 12
-                  : editingElement.type === 'text'
-                    ? editingBounds.y
-                    : editingBounds.y + 10
-              }
-              width={Math.max(80, editingBounds.width - (editingElement.type === 'text' ? 0 : 24))}
-              height={Math.max(40, editingBounds.height - (editingElement.type === 'text' ? 0 : 24))}
-            >
-              <textarea
-                autoFocus
-                className="wb-inline-editor"
-                style={{
-                  fontSize: editingElement.fontSize ?? 15,
-                  textAlign:
-                    editingElement.type === 'rect' ||
-                    editingElement.type === 'ellipse' ||
-                    editingElement.type === 'diamond'
-                      ? 'center'
-                      : 'left',
-                  color: editingElement.type === 'text' ? editingElement.stroke : '#0F172A',
-                }}
-                value={editingElement.text ?? ''}
-                onChange={(e) => {
-                  commitElement({
-                    ...editingElement,
-                    text: e.target.value,
-                    updatedAt: Date.now(),
-                  });
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    setEditingId(null);
-                  }
-                }}
-                onBlur={() => setEditingId(null)}
-              />
-            </foreignObject>
+          {/* Eraser Preview Ring */}
+          {editable && activeTool === 'eraser' && eraserCursor && (
+            <circle
+              cx={eraserCursor.x}
+              cy={eraserCursor.y}
+              r={12 * invZoom}
+              fill="rgba(185, 28, 28, 0.08)"
+              stroke="#B91C1C"
+              strokeWidth={1.5 * invZoom}
+              strokeDasharray={`${3 * invZoom} ${3 * invZoom}`}
+              pointerEvents="none"
+            />
           )}
 
           {/* Remote Live Cursors */}
@@ -1589,6 +1817,8 @@ function WhiteboardEditorInner({
           })}
         </g>
       </svg>
+
+      {/* Inline text editor previously inside SVG foreignObject */}
 
       {/* Top Floating Studio Tool Dock (Editable) or Read-Only Pill */}
       {editable ? (

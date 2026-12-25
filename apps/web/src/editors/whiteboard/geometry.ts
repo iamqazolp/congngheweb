@@ -139,6 +139,107 @@ export function boundsIntersect(a: Bounds, b: Bounds): boolean {
   );
 }
 
+function segmentsCross(a1: WbPoint, a2: WbPoint, b1: WbPoint, b2: WbPoint): boolean {
+  const cross = (o: WbPoint, p: WbPoint, q: WbPoint) =>
+    (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x);
+  const onSeg = (p: WbPoint, q: WbPoint, r: WbPoint) =>
+    q.x <= Math.max(p.x, r.x) &&
+    q.x >= Math.min(p.x, r.x) &&
+    q.y <= Math.max(p.y, r.y) &&
+    q.y >= Math.min(p.y, r.y);
+
+  const d1 = cross(b1, b2, a1);
+  const d2 = cross(b1, b2, a2);
+  const d3 = cross(a1, a2, b1);
+  const d4 = cross(a1, a2, b2);
+
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
+    return true;
+  }
+  if (d1 === 0 && onSeg(b1, a1, b2)) return true;
+  if (d2 === 0 && onSeg(b1, a2, b2)) return true;
+  if (d3 === 0 && onSeg(a1, b1, a2)) return true;
+  if (d4 === 0 && onSeg(a1, b2, a2)) return true;
+  return false;
+}
+
+function segmentToSegmentDistance(a1: WbPoint, a2: WbPoint, b1: WbPoint, b2: WbPoint): number {
+  if (segmentsCross(a1, a2, b1, b2)) return 0;
+  return Math.min(
+    perpendicularDistance(a1, b1, b2),
+    perpendicularDistance(a2, b1, b2),
+    perpendicularDistance(b1, a1, a2),
+    perpendicularDistance(b2, a1, a2),
+  );
+}
+
+function pointInBounds(pt: WbPoint, b: Bounds, pad: number): boolean {
+  return (
+    pt.x >= b.x - pad &&
+    pt.x <= b.x + b.width + pad &&
+    pt.y >= b.y - pad &&
+    pt.y <= b.y + b.height + pad
+  );
+}
+
+function segmentIntersectsBounds(a: WbPoint, b: WbPoint, bounds: Bounds, pad: number): boolean {
+  if (pointInBounds(a, bounds, pad) || pointInBounds(b, bounds, pad)) return true;
+  const minX = bounds.x - pad;
+  const minY = bounds.y - pad;
+  const maxX = bounds.x + bounds.width + pad;
+  const maxY = bounds.y + bounds.height + pad;
+  const tl = { x: minX, y: minY };
+  const tr = { x: maxX, y: minY };
+  const br = { x: maxX, y: maxY };
+  const bl = { x: minX, y: maxY };
+  return (
+    segmentsCross(a, b, tl, tr) ||
+    segmentsCross(a, b, tr, br) ||
+    segmentsCross(a, b, br, bl) ||
+    segmentsCross(a, b, bl, tl)
+  );
+}
+
+/**
+ * Accurate eraser hit-testing for a swept pointer segment (a -> b) with given world-space radius.
+ */
+export function doesSegmentHitElement(
+  a: WbPoint,
+  b: WbPoint,
+  el: WbElement,
+  radius: number,
+): boolean {
+  const strokeHalf = Math.max(el.strokeWidth ?? 2, 2) / 2;
+  const hitRadius = radius + strokeHalf;
+
+  if (el.type === 'pen') {
+    const pts = el.points ?? [];
+    if (pts.length === 0) return false;
+    if (pts.length === 1) {
+      const p = { x: el.x + pts[0].x, y: el.y + pts[0].y };
+      return perpendicularDistance(p, a, b) <= hitRadius;
+    }
+    const bounds = getElementBounds(el);
+    if (!segmentIntersectsBounds(a, b, bounds, hitRadius)) return false;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p1 = { x: el.x + pts[i].x, y: el.y + pts[i].y };
+      const p2 = { x: el.x + pts[i + 1].x, y: el.y + pts[i + 1].y };
+      if (segmentToSegmentDistance(a, b, p1, p2) <= hitRadius) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (el.type === 'line' || el.type === 'arrow') {
+    const { start, end } = getLineEndpoints(el);
+    return segmentToSegmentDistance(a, b, start, end) <= hitRadius;
+  }
+
+  const bounds = getElementBounds(el);
+  return segmentIntersectsBounds(a, b, bounds, radius);
+}
+
 export function getLineEndpoints(el: WbElement): { start: WbPoint; end: WbPoint } {
   if (el.points && el.points.length >= 2) {
     const p0 = el.points[0];
@@ -308,6 +409,12 @@ function renderSvgElementMarkup(el: WbElement): string {
         )
         .join('');
       return `<text opacity="${opacity}" font-family="IBM Plex Sans, system-ui, sans-serif" font-size="${fontSize}" font-weight="500" fill="${escapeXml(stroke)}">${tspans}</text>`;
+    }
+
+    case 'image': {
+      const b = getElementBounds(el);
+      if (!el.src) return '';
+      return `<image x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" href="${escapeXml(el.src)}" preserveAspectRatio="xMidYMid meet" opacity="${opacity}" />`;
     }
   }
 }

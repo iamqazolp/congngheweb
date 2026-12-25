@@ -422,7 +422,7 @@ export function SlideStage({
               onBlur={() => commitEditing(draftText)}
               placeholder={editingElement.type === 'list' ? 'One bullet per line…' : 'Type text…'}
               aria-label="Edit element text"
-              className="absolute z-[9992] resize-none border border-brand bg-surface/95 p-1 outline-none"
+              className="absolute z-[9992] resize-none select-text border border-brand bg-surface/95 p-1 outline-none"
               style={{
                 left: `${editingElement.x}px`,
                 top: `${editingElement.y}px`,
