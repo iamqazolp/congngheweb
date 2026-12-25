@@ -23,6 +23,12 @@ export const DocumentScopeSchema = z.enum([
 ]);
 export type DocumentScope = z.infer<typeof DocumentScopeSchema>;
 
+export const AuthProviderSchema = z.enum(['local', 'google', 'guest']);
+export type AuthProvider = z.infer<typeof AuthProviderSchema>;
+
+export const OrgRoleSchema = z.enum(['owner', 'admin', 'member']);
+export type OrgRole = z.infer<typeof OrgRoleSchema>;
+
 export const AVATAR_COLORS = [
   '#1D4ED8', // Cobalt
   '#0F766E', // Teal
@@ -54,6 +60,9 @@ export const UserPublicSchema = z.object({
   displayName: z.string(),
   avatarColor: z.string(),
   bio: z.string().default(''),
+  emailVerified: z.boolean().default(false),
+  isGuest: z.boolean().default(false),
+  authProvider: AuthProviderSchema.default('local'),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
@@ -88,6 +97,7 @@ export type Session = z.infer<typeof SessionSchema>;
 export const FolderSchema = z.object({
   id: z.string(),
   ownerId: z.string(),
+  orgId: z.string().nullable().optional(),
   name: z.string(),
   color: z.string(),
   parentId: z.string().nullable(),
@@ -97,15 +107,46 @@ export const FolderSchema = z.object({
 });
 export type Folder = z.infer<typeof FolderSchema>;
 
+export const OrganizationSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  slug: z.string(),
+  description: z.string().default(''),
+  avatarColor: z.string(),
+  ownerId: z.string(),
+  role: OrgRoleSchema.optional(),
+  memberCount: z.number().optional(),
+  documentCount: z.number().optional(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export type Organization = z.infer<typeof OrganizationSchema>;
+
+export const OrganizationMemberSchema = z.object({
+  id: z.string(),
+  orgId: z.string(),
+  userId: z.string(),
+  role: OrgRoleSchema,
+  invitedBy: z.string().nullable(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+  user: UserSummarySchema,
+});
+export type OrganizationMember = z.infer<typeof OrganizationMemberSchema>;
+
 export const DocumentSchema = z.object({
   id: z.string(),
   title: z.string(),
   type: DocumentTypeSchema,
   ownerId: z.string(),
+  orgId: z.string().nullable().optional(),
+  orgName: z.string().nullable().optional(),
   folderId: z.string().nullable(),
   isStarred: z.boolean(),
   shareMode: ShareModeSchema,
   shareToken: z.string().nullable(),
+  shareExpiresAt: z.number().nullable().optional(),
+  shareHasPassword: z.boolean().optional(),
   deletedAt: z.number().nullable(),
   createdAt: z.number(),
   updatedAt: z.number(),
@@ -136,8 +177,61 @@ export const ShareLinkInfoSchema = z.object({
   effectiveRole: RoleSchema,
   owner: UserSummarySchema,
   updatedAt: z.number(),
+  requiresPassword: z.boolean().optional(),
+  expiresAt: z.number().nullable().optional(),
 });
 export type ShareLinkInfo = z.infer<typeof ShareLinkInfoSchema>;
+
+export const DocumentCommentSchema = z.object({
+  id: z.string(),
+  documentId: z.string(),
+  userId: z.string(),
+  parentId: z.string().nullable(),
+  anchorLabel: z.string().nullable(),
+  anchorRef: z.string().nullable(),
+  content: z.string(),
+  resolvedAt: z.number().nullable(),
+  resolvedBy: z.string().nullable(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+  user: UserSummarySchema,
+});
+export type DocumentComment = z.infer<typeof DocumentCommentSchema>;
+
+export const NotificationSchema = z.object({
+  id: z.string(),
+  userId: z.string(),
+  type: z.string(),
+  title: z.string(),
+  body: z.string(),
+  linkUrl: z.string().nullable(),
+  isRead: z.boolean(),
+  createdAt: z.number(),
+});
+export type AppNotification = z.infer<typeof NotificationSchema>;
+
+export const ActiveSessionInfoSchema = z.object({
+  id: z.string(),
+  userAgent: z.string(),
+  deviceLabel: z.string(),
+  createdAt: z.number(),
+  lastSeenAt: z.number(),
+  expiresAt: z.number(),
+  isCurrent: z.boolean(),
+});
+export type ActiveSessionInfo = z.infer<typeof ActiveSessionInfoSchema>;
+
+export const CustomTemplateSchema = z.object({
+  id: z.string(),
+  ownerId: z.string(),
+  orgId: z.string().nullable(),
+  title: z.string(),
+  description: z.string(),
+  type: DocumentTypeSchema,
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export type CustomTemplate = z.infer<typeof CustomTemplateSchema>;
 
 export const SnapshotSchema = z.object({
   id: z.string(),
@@ -221,6 +315,7 @@ export const CreateFolderRequestSchema = z.object({
     .regex(/^#[0-9a-fA-F]{6}$/)
     .optional(),
   parentId: z.string().nullable().optional(),
+  orgId: z.string().nullable().optional(),
 });
 export type CreateFolderRequest = z.infer<typeof CreateFolderRequestSchema>;
 
@@ -237,7 +332,10 @@ export const CreateDocumentRequestSchema = z.object({
   title: z.string().trim().min(1, 'Title is required').max(120),
   type: DocumentTypeSchema,
   folderId: z.string().nullable().optional(),
+  orgId: z.string().nullable().optional(),
   template: z.string().optional(),
+  customTemplateId: z.string().optional(),
+  initialMarkdown: z.string().max(500_000).optional(),
 });
 export type CreateDocumentRequest = z.infer<typeof CreateDocumentRequestSchema>;
 
@@ -267,8 +365,35 @@ export type TransferOwnershipRequest = z.infer<typeof TransferOwnershipRequestSc
 export const UpdateShareLinkRequestSchema = z.object({
   shareMode: ShareModeSchema,
   regenerate: z.boolean().optional(),
+  expiresInHours: z.number().min(1).max(24 * 365).nullable().optional(),
+  password: z.string().max(128).nullable().optional(),
 });
 export type UpdateShareLinkRequest = z.infer<typeof UpdateShareLinkRequestSchema>;
+
+export const UnlockShareLinkRequestSchema = z.object({
+  password: z.string().min(1, 'Password is required').max(128),
+});
+export type UnlockShareLinkRequest = z.infer<typeof UnlockShareLinkRequestSchema>;
+
+export const CreateCommentRequestSchema = z.object({
+  content: z.string().trim().min(1, 'Comment cannot be empty').max(2000),
+  parentId: z.string().nullable().optional(),
+  anchorLabel: z.string().trim().max(160).nullable().optional(),
+  anchorRef: z.string().trim().max(160).nullable().optional(),
+});
+export type CreateCommentRequest = z.infer<typeof CreateCommentRequestSchema>;
+
+export const ResolveCommentRequestSchema = z.object({
+  resolved: z.boolean(),
+});
+export type ResolveCommentRequest = z.infer<typeof ResolveCommentRequestSchema>;
+
+export const SaveCustomTemplateRequestSchema = z.object({
+  title: z.string().trim().min(2, 'Template title is required').max(80),
+  description: z.string().trim().max(200).optional(),
+  orgId: z.string().nullable().optional(),
+});
+export type SaveCustomTemplateRequest = z.infer<typeof SaveCustomTemplateRequestSchema>;
 
 export const CreateSnapshotRequestSchema = z.object({
   label: z.string().trim().max(80).optional(),
@@ -280,14 +405,122 @@ export const CreateChatMessageRequestSchema = z.object({
 });
 export type CreateChatMessageRequest = z.infer<typeof CreateChatMessageRequestSchema>;
 
+export const VerifyEmailRequestSchema = z
+  .object({
+    email: z.string().trim().email().optional(),
+    code: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, 'Enter the 6-digit verification code')
+      .optional(),
+    token: z.string().trim().min(16).optional(),
+  })
+  .refine((data) => Boolean(data.token || data.code), {
+    message: 'Verification code or token is required',
+  });
+export type VerifyEmailRequest = z.infer<typeof VerifyEmailRequestSchema>;
+
+export const ResendVerificationRequestSchema = z.object({
+  email: z.string().trim().email().optional(),
+});
+export type ResendVerificationRequest = z.infer<typeof ResendVerificationRequestSchema>;
+
+export const ForgotPasswordRequestSchema = z.object({
+  email: z.string().trim().email('Enter a valid email address'),
+});
+export type ForgotPasswordRequest = z.infer<typeof ForgotPasswordRequestSchema>;
+
+export const ResetPasswordRequestSchema = z
+  .object({
+    email: z.string().trim().email().optional(),
+    code: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, 'Enter the 6-digit reset code')
+      .optional(),
+    token: z.string().trim().min(16).optional(),
+    newPassword: z
+      .string()
+      .min(8, 'Password must be at least 8 characters')
+      .max(128, 'Password must be at most 128 characters'),
+  })
+  .refine((data) => Boolean(data.token || (data.email && data.code)), {
+    message: 'Provide either a reset token or your email and 6-digit code',
+  });
+export type ResetPasswordRequest = z.infer<typeof ResetPasswordRequestSchema>;
+
+export const GuestLoginRequestSchema = z.object({
+  displayName: z.string().trim().min(1).max(64).optional(),
+});
+export type GuestLoginRequest = z.infer<typeof GuestLoginRequestSchema>;
+
+export const UpgradeGuestRequestSchema = RegisterRequestSchema;
+export type UpgradeGuestRequest = z.infer<typeof UpgradeGuestRequestSchema>;
+
+export const CreateOrganizationRequestSchema = z.object({
+  name: z.string().trim().min(2, 'Team name must be at least 2 characters').max(64),
+  description: z.string().trim().max(240).optional(),
+  avatarColor: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/, 'Invalid hex color')
+    .optional(),
+});
+export type CreateOrganizationRequest = z.infer<typeof CreateOrganizationRequestSchema>;
+
+export const UpdateOrganizationRequestSchema = z.object({
+  name: z.string().trim().min(2).max(64).optional(),
+  description: z.string().trim().max(240).optional(),
+  avatarColor: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/, 'Invalid hex color')
+    .optional(),
+});
+export type UpdateOrganizationRequest = z.infer<typeof UpdateOrganizationRequestSchema>;
+
+export const InviteOrgMemberRequestSchema = z.object({
+  emailOrUsername: z.string().trim().min(1, 'Email or username is required'),
+  role: z.enum(['admin', 'member']),
+});
+export type InviteOrgMemberRequest = z.infer<typeof InviteOrgMemberRequestSchema>;
+
+export const UpdateOrgMemberRequestSchema = z.object({
+  role: z.enum(['admin', 'member']),
+});
+export type UpdateOrgMemberRequest = z.infer<typeof UpdateOrgMemberRequestSchema>;
+
 // ---------------------------------------------------------------------------
 // API Response Envelopes
 // ---------------------------------------------------------------------------
+
+export interface DevEmailCodeHint {
+  code: string;
+  url: string;
+  expiresAt: number;
+}
+
+export interface AuthProvidersResponse {
+  googleEnabled: boolean;
+  mailConfigured: boolean;
+}
 
 export interface AuthResponse {
   token: string;
   user: UserPublic;
   stats: UserStats;
+  verificationRequired?: boolean;
+  devVerification?: DevEmailCodeHint;
+}
+
+export interface ForgotPasswordResponse {
+  ok: boolean;
+  message: string;
+  devReset?: DevEmailCodeHint;
+}
+
+export interface OrganizationDetailResponse {
+  organization: Organization;
+  role: OrgRole;
+  members: OrganizationMember[];
 }
 
 export interface MeResponse {

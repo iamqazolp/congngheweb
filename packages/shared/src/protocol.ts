@@ -40,11 +40,20 @@ export const DocumentRenamedEventSchema = z.object({
   timestamp: z.number(),
 });
 
+export const CommentUpdatedEventSchema = z.object({
+  type: z.literal('comment_updated'),
+  documentId: z.string(),
+  commentId: z.string(),
+  action: z.enum(['created', 'resolved', 'reopened', 'deleted']),
+  timestamp: z.number(),
+});
+
 export const RoomEventSchema = z.discriminatedUnion('type', [
   ChatMessageEventSchema,
   SnapshotRestoredEventSchema,
   RoleChangedEventSchema,
   DocumentRenamedEventSchema,
+  CommentUpdatedEventSchema,
 ]);
 
 export type RoomEvent = z.infer<typeof RoomEventSchema>;

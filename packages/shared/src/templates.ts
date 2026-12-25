@@ -1020,6 +1020,133 @@ function populateWhiteboardDoc(ydoc: Y.Doc, templateId: string): void {
 // Unified entry point for both server and client
 // ---------------------------------------------------------------------------
 
+export function seedDocFromMarkdown(ydoc: Y.Doc, markdown: string): void {
+  const fragment = ydoc.getXmlFragment('default');
+  if (fragment.length > 0) return;
+
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  const elements: Y.XmlElement[] = [];
+  let inCode = false;
+  let codeLines: string[] = [];
+  let bulletItems: string[] = [];
+  let orderedItems: string[] = [];
+
+  const flushLists = () => {
+    if (bulletItems.length > 0) {
+      const list = new Y.XmlElement('bulletList');
+      list.insert(
+        0,
+        bulletItems.map((txt) => {
+          const li = new Y.XmlElement('listItem');
+          const p = new Y.XmlElement('paragraph');
+          p.insert(0, [new Y.XmlText(txt)]);
+          li.insert(0, [p]);
+          return li;
+        }),
+      );
+      elements.push(list);
+      bulletItems = [];
+    }
+    if (orderedItems.length > 0) {
+      const list = new Y.XmlElement('orderedList');
+      list.insert(
+        0,
+        orderedItems.map((txt) => {
+          const li = new Y.XmlElement('listItem');
+          const p = new Y.XmlElement('paragraph');
+          p.insert(0, [new Y.XmlText(txt)]);
+          li.insert(0, [p]);
+          return li;
+        }),
+      );
+      elements.push(list);
+      orderedItems = [];
+    }
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (trimmed.startsWith('```')) {
+      flushLists();
+      if (inCode) {
+        const code = new Y.XmlElement('codeBlock');
+        code.insert(0, [new Y.XmlText(codeLines.join('\n'))]);
+        elements.push(code);
+        codeLines = [];
+        inCode = false;
+      } else {
+        inCode = true;
+      }
+      continue;
+    }
+
+    if (inCode) {
+      codeLines.push(rawLine);
+      continue;
+    }
+
+    if (!trimmed) {
+      flushLists();
+      continue;
+    }
+
+    const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed);
+    if (headingMatch) {
+      flushLists();
+      const h = new Y.XmlElement('heading');
+      h.setAttribute('level', String(headingMatch[1].length));
+      h.insert(0, [new Y.XmlText(headingMatch[2].trim())]);
+      elements.push(h);
+      continue;
+    }
+
+    const bulletMatch = /^[-*+]\s+(.+)$/.exec(trimmed);
+    if (bulletMatch) {
+      if (orderedItems.length > 0) flushLists();
+      bulletItems.push(bulletMatch[1].trim());
+      continue;
+    }
+
+    const orderedMatch = /^\d+\.\s+(.+)$/.exec(trimmed);
+    if (orderedMatch) {
+      if (bulletItems.length > 0) flushLists();
+      orderedItems.push(orderedMatch[1].trim());
+      continue;
+    }
+
+    if (trimmed.startsWith('> ')) {
+      flushLists();
+      const quote = new Y.XmlElement('blockquote');
+      const p = new Y.XmlElement('paragraph');
+      p.insert(0, [new Y.XmlText(trimmed.slice(2).trim())]);
+      quote.insert(0, [p]);
+      elements.push(quote);
+      continue;
+    }
+
+    flushLists();
+    const p = new Y.XmlElement('paragraph');
+    p.insert(0, [new Y.XmlText(trimmed)]);
+    elements.push(p);
+  }
+
+  flushLists();
+  if (inCode && codeLines.length > 0) {
+    const code = new Y.XmlElement('codeBlock');
+    code.insert(0, [new Y.XmlText(codeLines.join('\n'))]);
+    elements.push(code);
+  }
+
+  if (elements.length === 0) {
+    const p = new Y.XmlElement('paragraph');
+    elements.push(p);
+  }
+
+  ydoc.transact(() => {
+    fragment.insert(0, elements);
+  }, 'markdown-import');
+}
+
 export function seedYDocFromTemplate(
   ydoc: Y.Doc,
   type: DocumentType,

@@ -173,7 +173,8 @@ export type WbElementType =
   | 'arrow'
   | 'pen'
   | 'sticky'
-  | 'text';
+  | 'text'
+  | 'image';
 
 export type WbTool = 'select' | 'hand' | WbElementType | 'eraser';
 
@@ -195,6 +196,7 @@ export interface WbElement {
   opacity: number;
   fontSize?: number;
   text?: string;
+  src?: string;
   points?: WbPoint[]; // relative to (x, y) for pen, line, arrow
   rotation?: number;
   createdBy?: string;
