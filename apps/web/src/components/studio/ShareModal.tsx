@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowRightLeft,
   Check,
+  Clock,
   Copy,
   Globe,
+  KeyRound,
   Lock,
   RefreshCw,
   Search,
@@ -75,6 +77,9 @@ export function ShareModal({
   // Share link state
   const [shareMode, setShareMode] = useState<ShareMode>(doc.shareMode);
   const [shareToken, setShareToken] = useState<string | null>(doc.shareToken);
+  const [shareExpiresAt, setShareExpiresAt] = useState<number | null>(doc.shareExpiresAt ?? null);
+  const [shareHasPassword, setShareHasPassword] = useState<boolean>(Boolean(doc.shareHasPassword));
+  const [passwordDraft, setPasswordDraft] = useState('');
   const [updatingLink, setUpdatingLink] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -84,7 +89,9 @@ export function ShareModal({
   useEffect(() => {
     setShareMode(doc.shareMode);
     setShareToken(doc.shareToken);
-  }, [doc.shareMode, doc.shareToken]);
+    setShareExpiresAt(doc.shareExpiresAt ?? null);
+    setShareHasPassword(Boolean(doc.shareHasPassword));
+  }, [doc.shareMode, doc.shareToken, doc.shareExpiresAt, doc.shareHasPassword]);
 
   const loadPermissions = useCallback(async () => {
     setLoadingPerms(true);
@@ -222,21 +229,41 @@ export function ShareModal({
     }
   };
 
-  const handleShareModeChange = async (nextMode: ShareMode, regenerate = false) => {
+  const handleShareModeChange = async (
+    nextMode: ShareMode,
+    options: {
+      regenerate?: boolean;
+      expiresInHours?: number | null;
+      password?: string | null;
+      successMessage?: string;
+    } = {},
+  ) => {
     if (!userIsOwner) return;
     setUpdatingLink(true);
     try {
-      const res = await api.updateShareLink(doc.id, { shareMode: nextMode, regenerate });
+      const res = await api.updateShareLink(doc.id, {
+        shareMode: nextMode,
+        regenerate: options.regenerate,
+        ...(options.expiresInHours !== undefined ? { expiresInHours: options.expiresInHours } : {}),
+        ...(options.password !== undefined ? { password: options.password } : {}),
+      });
       setShareMode(res.document.shareMode);
       setShareToken(res.document.shareToken);
+      setShareExpiresAt(res.document.shareExpiresAt ?? null);
+      setShareHasPassword(Boolean(res.document.shareHasPassword));
+      if (options.password !== undefined) {
+        setPasswordDraft('');
+      }
       onDocumentUpdated?.(res.document);
       toast({
         tone: 'success',
-        title: regenerate
-          ? 'Share link regenerated'
-          : nextMode === 'off'
-            ? 'Public link disabled'
-            : `Anyone with link can ${nextMode === 'editor' ? 'edit' : 'view'}`,
+        title:
+          options.successMessage ??
+          (options.regenerate
+            ? 'Share link regenerated'
+            : nextMode === 'off'
+              ? 'Public link disabled'
+              : `Anyone with link can ${nextMode === 'editor' ? 'edit' : 'view'}`),
       });
     } catch (err) {
       toast({
@@ -558,12 +585,112 @@ export function ShareModal({
                     size="sm"
                     loading={updatingLink}
                     title="Regenerate link (invalidates previous URL)"
-                    onClick={() => void handleShareModeChange(shareMode, true)}
+                    onClick={() => void handleShareModeChange(shareMode, { regenerate: true })}
                     leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
                   >
                     Regenerate
                   </Button>
                 )}
+              </div>
+            </div>
+          )}
+
+          {shareMode !== 'off' && userIsOwner && (
+            <div className="grid grid-cols-1 gap-3 border-t border-border/70 pt-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="share-expiration"
+                  className="inline-flex items-center gap-1.5 text-[12px] font-medium text-ink"
+                >
+                  <Clock className="h-3.5 w-3.5 text-ink-tertiary" />
+                  <span>Link expiration</span>
+                </label>
+                <select
+                  id="share-expiration"
+                  disabled={updatingLink}
+                  value={shareExpiresAt ? 'custom' : 'never'}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === 'never') {
+                      void handleShareModeChange(shareMode, {
+                        expiresInHours: null,
+                        successMessage: 'Link expiration removed',
+                      });
+                    } else if (val !== 'custom') {
+                      const hrs = Number(val);
+                      void handleShareModeChange(shareMode, {
+                        expiresInHours: hrs,
+                        successMessage: `Link will expire in ${hrs === 24 ? '24 hours' : `${hrs / 24} days`}`,
+                      });
+                    }
+                  }}
+                  className="h-9 cursor-pointer rounded-sm border border-border bg-surface px-2.5 text-[12.5px] text-ink focus:border-brand focus:outline-none"
+                >
+                  <option value="never">Never expires</option>
+                  {shareExpiresAt && (
+                    <option value="custom">
+                      Expires {new Date(shareExpiresAt).toLocaleDateString()}
+                    </option>
+                  )}
+                  <option value="24">24 hours</option>
+                  <option value="168">7 days</option>
+                  <option value="720">30 days</option>
+                </select>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="share-password"
+                  className="inline-flex items-center justify-between text-[12px] font-medium text-ink"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <KeyRound className="h-3.5 w-3.5 text-ink-tertiary" />
+                    <span>Password protection</span>
+                  </span>
+                  {shareHasPassword && <Badge variant="warning">Protected</Badge>}
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    id="share-password"
+                    type="password"
+                    value={passwordDraft}
+                    onChange={(e) => setPasswordDraft(e.target.value)}
+                    placeholder={
+                      shareHasPassword ? 'Enter new password…' : 'Set optional password…'
+                    }
+                    className="h-9 min-w-0 flex-1 rounded-sm border border-border bg-surface px-2.5 text-[12.5px] text-ink placeholder:text-ink-tertiary focus:border-brand focus:outline-none"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={updatingLink || passwordDraft.trim().length < 4}
+                    onClick={() =>
+                      void handleShareModeChange(shareMode, {
+                        password: passwordDraft.trim(),
+                        successMessage: 'Share link password updated',
+                      })
+                    }
+                  >
+                    Set
+                  </Button>
+                  {shareHasPassword && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={updatingLink}
+                      onClick={() =>
+                        void handleShareModeChange(shareMode, {
+                          password: null,
+                          successMessage: 'Share link password removed',
+                        })
+                      }
+                    >
+                      Clear
+                    </Button>
+                  )}
+                </div>
               </div>
             </div>
           )}

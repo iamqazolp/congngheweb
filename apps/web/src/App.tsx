@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   BrowserRouter,
   Navigate,
@@ -10,11 +10,16 @@ import {
 import { Loader2 } from 'lucide-react';
 import { ToastProvider } from '@/components/ui/Toast';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { I18nProvider } from '@/context/I18nContext';
+import { CommandPaletteModal } from '@/components/studio/CommandPaletteModal';
+import { ShortcutsModal } from '@/components/studio/ShortcutsModal';
 import { AuthPage } from '@/pages/AuthPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { AccountPage } from '@/pages/AccountPage';
 import { EditorPage } from '@/pages/EditorPage';
 import { ShareResolvePage } from '@/pages/ShareResolvePage';
+import { VerifyEmailPage } from '@/pages/VerifyEmailPage';
+import { ResetPasswordPage } from '@/pages/ResetPasswordPage';
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -47,46 +52,106 @@ function LegacyDocRedirect() {
   return <Navigate to={`/doc/${id ?? ''}${location.search}`} replace />;
 }
 
+function GlobalShortcutsOverlay() {
+  const { user } = useAuth();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        if (!user) return;
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey && !inEditable) {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+      }
+    };
+
+    const onOpenPalette = () => {
+      if (user) setPaletteOpen(true);
+    };
+    const onOpenShortcuts = () => setShortcutsOpen(true);
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('collab:open-palette', onOpenPalette);
+    window.addEventListener('collab:open-shortcuts', onOpenShortcuts);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('collab:open-palette', onOpenPalette);
+      window.removeEventListener('collab:open-shortcuts', onOpenShortcuts);
+    };
+  }, [user]);
+
+  return (
+    <>
+      <CommandPaletteModal
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+      />
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+    </>
+  );
+}
+
 export function App() {
   return (
-    <ToastProvider>
-      <AuthProvider>
-        <BrowserRouter>
-          <Routes>
-            <Route path="/auth" element={<AuthPage />} />
-            <Route path="/login" element={<Navigate to="/auth?mode=login" replace />} />
-            <Route path="/register" element={<Navigate to="/auth?mode=register" replace />} />
-            <Route path="/share/:token" element={<ShareResolvePage />} />
-            <Route
-              path="/"
-              element={
-                <RequireAuth>
-                  <DashboardPage />
-                </RequireAuth>
-              }
-            />
-            <Route
-              path="/account"
-              element={
-                <RequireAuth>
-                  <AccountPage />
-                </RequireAuth>
-              }
-            />
-            <Route
-              path="/doc/:id"
-              element={
-                <RequireAuth>
-                  <EditorPage />
-                </RequireAuth>
-              }
-            />
-            <Route path="/docs/:id" element={<LegacyDocRedirect />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </BrowserRouter>
-      </AuthProvider>
-    </ToastProvider>
+    <I18nProvider>
+      <ToastProvider>
+        <AuthProvider>
+          <BrowserRouter>
+            <GlobalShortcutsOverlay />
+            <Routes>
+              <Route path="/auth" element={<AuthPage />} />
+              <Route path="/login" element={<Navigate to="/auth?mode=login" replace />} />
+              <Route path="/register" element={<Navigate to="/auth?mode=register" replace />} />
+              <Route path="/verify-email" element={<VerifyEmailPage />} />
+              <Route path="/reset-password" element={<ResetPasswordPage />} />
+              <Route path="/share/:token" element={<ShareResolvePage />} />
+              <Route
+                path="/"
+                element={
+                  <RequireAuth>
+                    <DashboardPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/account"
+                element={
+                  <RequireAuth>
+                    <AccountPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/doc/:id"
+                element={
+                  <RequireAuth>
+                    <EditorPage />
+                  </RequireAuth>
+                }
+              />
+              <Route path="/docs/:id" element={<LegacyDocRedirect />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </BrowserRouter>
+        </AuthProvider>
+      </ToastProvider>
+    </I18nProvider>
   );
 }
 
