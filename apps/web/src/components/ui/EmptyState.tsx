@@ -19,12 +19,12 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        'flex max-w-md flex-col items-center justify-center px-6 py-12 text-center',
+        'flex max-w-md flex-col items-center justify-center px-6 py-10 text-center',
         className,
       )}
     >
       {icon && (
-        <div className="mb-4 flex items-center justify-center text-ink-secondary">
+        <div className="mb-3 flex items-center justify-center text-ink-secondary">
           {icon}
         </div>
       )}

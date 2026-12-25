@@ -1,11 +1,19 @@
 import type {
+  ActiveSessionInfo,
   ActivityLog,
+  AppNotification,
+  AuthProvidersResponse,
   AuthResponse,
   ChatMessage,
   CreateChatMessageRequest,
+  CreateCommentRequest,
   CreateDocumentRequest,
   CreateFolderRequest,
+  CreateOrganizationRequest,
   CreateSnapshotRequest,
+  CustomTemplate,
+  DevEmailCodeHint,
+  DocumentComment,
   DocumentDetailResponse,
   DocumentPermission,
   DocumentRecord,
@@ -13,18 +21,36 @@ import type {
   DocumentSnapshot,
   DocumentType,
   Folder,
+  ForgotPasswordRequest,
+  ForgotPasswordResponse,
+  GuestLoginRequest,
+  InviteOrgMemberRequest,
   InvitePermissionRequest,
   LoginRequest,
   MeResponse,
+  Organization,
+  OrganizationDetailResponse,
+  OrganizationMember,
   RegisterRequest,
+  ResendVerificationRequest,
+  ResetPasswordRequest,
+  ResolveCommentRequest,
+  SaveCustomTemplateRequest,
   ShareLinkInfo,
   TransferOwnershipRequest,
+  UnlockShareLinkRequest,
   UpdateDocumentRequest,
   UpdateFolderRequest,
+  UpdateOrgMemberRequest,
+  UpdateOrganizationRequest,
   UpdatePermissionRequest,
   UpdateProfileRequest,
   UpdateShareLinkRequest,
+  UpgradeGuestRequest,
+  UserPublic,
+  UserStats,
   UserSummary,
+  VerifyEmailRequest,
 } from '@collabstudio/shared';
 
 const TOKEN_STORAGE_KEY = 'collabstudio_session_token';
@@ -111,11 +137,13 @@ export interface ListDocumentsParams {
   scope?: DocumentScope;
   type?: DocumentType;
   folderId?: string | null;
+  orgId?: string | null;
   q?: string;
 }
 
 export const api = {
   // Auth & Users
+  authProviders: () => apiFetch<AuthProvidersResponse>('/api/auth/providers'),
   register: (data: RegisterRequest) =>
     apiFetch<AuthResponse>('/api/auth/register', {
       method: 'POST',
@@ -123,6 +151,46 @@ export const api = {
     }),
   login: (data: LoginRequest) =>
     apiFetch<AuthResponse>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  loginAsGuest: (data: GuestLoginRequest = {}) =>
+    apiFetch<AuthResponse>('/api/auth/guest', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  upgradeGuest: (data: UpgradeGuestRequest) =>
+    apiFetch<{
+      user: UserPublic;
+      stats: UserStats;
+      verificationRequired?: boolean;
+      devVerification?: DevEmailCodeHint;
+    }>('/api/auth/upgrade-guest', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  verifyEmail: (data: VerifyEmailRequest) =>
+    apiFetch<{ ok: boolean; user: UserPublic; stats: UserStats }>('/api/auth/verify-email', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  resendVerification: (data: ResendVerificationRequest = {}) =>
+    apiFetch<{
+      ok: boolean;
+      alreadyVerified?: boolean;
+      message: string;
+      devVerification?: DevEmailCodeHint;
+    }>('/api/auth/resend-verification', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  forgotPassword: (data: ForgotPasswordRequest) =>
+    apiFetch<ForgotPasswordResponse>('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  resetPassword: (data: ResetPasswordRequest) =>
+    apiFetch<{ ok: boolean; message: string }>('/api/auth/reset-password', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
@@ -137,8 +205,61 @@ export const api = {
     apiFetch<{ users: UserSummary[] }>(`/api/users/search?q=${encodeURIComponent(q)}`),
   myActivity: () => apiFetch<{ activities: ActivityLog[] }>('/api/users/me/activity'),
 
+  // Active Sessions
+  listSessions: () => apiFetch<{ sessions: ActiveSessionInfo[] }>('/api/auth/sessions'),
+  revokeSession: (sessionId: string) =>
+    apiFetch<{ ok: boolean; revokedCurrent: boolean }>(
+      `/api/auth/sessions/${encodeURIComponent(sessionId)}`,
+      { method: 'DELETE' },
+    ),
+  revokeOtherSessions: () =>
+    apiFetch<{ ok: boolean; revokedCount: number }>('/api/auth/sessions/revoke-others', {
+      method: 'POST',
+    }),
+
+  // Organizations / Teams
+  listOrganizations: () => apiFetch<{ organizations: Organization[] }>('/api/orgs'),
+  createOrganization: (data: CreateOrganizationRequest) =>
+    apiFetch<{ organization: Organization }>('/api/orgs', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  getOrganization: (id: string) =>
+    apiFetch<OrganizationDetailResponse>(`/api/orgs/${encodeURIComponent(id)}`),
+  updateOrganization: (id: string, data: UpdateOrganizationRequest) =>
+    apiFetch<{ organization: Organization }>(`/api/orgs/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  deleteOrganization: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/orgs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  inviteOrgMember: (orgId: string, data: InviteOrgMemberRequest) =>
+    apiFetch<{ member: OrganizationMember }>(
+      `/api/orgs/${encodeURIComponent(orgId)}/members`,
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      },
+    ),
+  updateOrgMember: (orgId: string, userId: string, data: UpdateOrgMemberRequest) =>
+    apiFetch<{ member: OrganizationMember }>(
+      `/api/orgs/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(data),
+      },
+    ),
+  removeOrgMember: (orgId: string, userId: string) =>
+    apiFetch<{ ok: boolean }>(
+      `/api/orgs/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}`,
+      { method: 'DELETE' },
+    ),
+
   // Folders
-  listFolders: () => apiFetch<{ folders: Folder[] }>('/api/folders'),
+  listFolders: (orgId?: string | null) => {
+    const qs = orgId ? `?orgId=${encodeURIComponent(orgId)}` : '';
+    return apiFetch<{ folders: Folder[] }>(`/api/folders${qs}`);
+  },
   createFolder: (data: CreateFolderRequest) =>
     apiFetch<{ folder: Folder }>('/api/folders', {
       method: 'POST',
@@ -158,6 +279,7 @@ export const api = {
     if (params.scope) search.set('scope', params.scope);
     if (params.type) search.set('type', params.type);
     if (params.folderId) search.set('folderId', params.folderId);
+    if (params.orgId) search.set('orgId', params.orgId);
     if (params.q) search.set('q', params.q);
     const qs = search.toString();
     return apiFetch<{ documents: DocumentRecord[] }>(`/api/documents${qs ? `?${qs}` : ''}`);
@@ -231,6 +353,14 @@ export const api = {
     ),
   resolveShareToken: (token: string) =>
     apiFetch<ShareLinkInfo & { requiresAuth?: boolean }>(`/api/share/${encodeURIComponent(token)}`),
+  unlockShareToken: (token: string, data: UnlockShareLinkRequest) =>
+    apiFetch<ShareLinkInfo & { unlocked: boolean; requiresAuth?: boolean }>(
+      `/api/share/${encodeURIComponent(token)}/unlock`,
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      },
+    ),
 
   // Snapshots
   listSnapshots: (documentId: string, shareToken?: string | null) => {
@@ -269,6 +399,85 @@ export const api = {
       {
         method: 'POST',
         body: JSON.stringify(data),
+      },
+    );
+  },
+
+  // Inline Comments
+  listComments: (documentId: string, shareToken?: string | null) => {
+    const qs = shareToken ? `?shareToken=${encodeURIComponent(shareToken)}` : '';
+    return apiFetch<{ comments: DocumentComment[] }>(
+      `/api/documents/${encodeURIComponent(documentId)}/comments${qs}`,
+    );
+  },
+  createComment: (
+    documentId: string,
+    data: CreateCommentRequest,
+    shareToken?: string | null,
+  ) => {
+    const qs = shareToken ? `?shareToken=${encodeURIComponent(shareToken)}` : '';
+    return apiFetch<{ comment: DocumentComment }>(
+      `/api/documents/${encodeURIComponent(documentId)}/comments${qs}`,
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      },
+    );
+  },
+  resolveComment: (documentId: string, commentId: string, data: ResolveCommentRequest) =>
+    apiFetch<{ comment: DocumentComment }>(
+      `/api/documents/${encodeURIComponent(documentId)}/comments/${encodeURIComponent(commentId)}/resolve`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(data),
+      },
+    ),
+  deleteComment: (documentId: string, commentId: string) =>
+    apiFetch<{ ok: boolean }>(
+      `/api/documents/${encodeURIComponent(documentId)}/comments/${encodeURIComponent(commentId)}`,
+      { method: 'DELETE' },
+    ),
+
+  // Notifications
+  listNotifications: () =>
+    apiFetch<{ notifications: AppNotification[]; unreadCount: number }>('/api/notifications'),
+  markNotificationRead: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/notifications/${encodeURIComponent(id)}/read`, {
+      method: 'PATCH',
+    }),
+  markAllNotificationsRead: () =>
+    apiFetch<{ ok: boolean }>('/api/notifications/read-all', { method: 'POST' }),
+
+  // Custom Templates
+  listCustomTemplates: (params: { orgId?: string | null; type?: DocumentType } = {}) => {
+    const search = new URLSearchParams();
+    if (params.orgId) search.set('orgId', params.orgId);
+    if (params.type) search.set('type', params.type);
+    const qs = search.toString();
+    return apiFetch<{ templates: CustomTemplate[] }>(`/api/templates${qs ? `?${qs}` : ''}`);
+  },
+  saveDocumentAsTemplate: (documentId: string, data: SaveCustomTemplateRequest) =>
+    apiFetch<{ template: CustomTemplate }>(
+      `/api/templates/from-document/${encodeURIComponent(documentId)}`,
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      },
+    ),
+  deleteCustomTemplate: (templateId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/templates/${encodeURIComponent(templateId)}`, {
+      method: 'DELETE',
+    }),
+
+  // Media Upload (R2 or inline fallback)
+  uploadMedia: (file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return apiFetch<{ url: string; storage: 'r2' | 'inline'; contentType: string; size: number }>(
+      '/api/media/upload',
+      {
+        method: 'POST',
+        body: formData,
       },
     );
   },

@@ -8,10 +8,13 @@ import {
   type ReactNode,
 } from 'react';
 import type {
+  DevEmailCodeHint,
   LoginRequest,
   RegisterRequest,
+  UpgradeGuestRequest,
   UserPublic,
   UserStats,
+  VerifyEmailRequest,
 } from '@collabstudio/shared';
 import { api, ApiError, getStoredToken, setStoredToken } from '@/lib/api';
 
@@ -29,8 +32,13 @@ interface AuthContextValue {
   stats: AuthStats | null;
   token: string | null;
   loading: boolean;
+  devVerification: DevEmailCodeHint | null;
   login: (data: LoginRequest) => Promise<void>;
-  register: (data: RegisterRequest) => Promise<void>;
+  register: (data: RegisterRequest) => Promise<{ devVerification?: DevEmailCodeHint }>;
+  continueAsGuest: (displayName?: string) => Promise<void>;
+  upgradeGuest: (data: UpgradeGuestRequest) => Promise<{ devVerification?: DevEmailCodeHint }>;
+  verifyEmail: (data: VerifyEmailRequest) => Promise<void>;
+  resendVerification: (email?: string) => Promise<{ devVerification?: DevEmailCodeHint; alreadyVerified?: boolean }>;
   logout: () => Promise<void>;
   refreshMe: () => Promise<void>;
   setUserAndStats: (user: UserPublic, stats?: AuthStats | null) => void;
@@ -43,12 +51,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [stats, setStats] = useState<AuthStats | null>(null);
   const [token, setToken] = useState<string | null>(() => getStoredToken());
   const [loading, setLoading] = useState(true);
+  const [devVerification, setDevVerification] = useState<DevEmailCodeHint | null>(null);
 
   const refreshMe = useCallback(async () => {
     try {
       const res = await api.me();
       setUser(res.user);
       setStats((res.stats as AuthStats) ?? null);
+      if (res.user.emailVerified) {
+        setDevVerification(null);
+      }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setStoredToken(null);
@@ -62,8 +74,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    // Avoid spurious unauthenticated 401 console errors on /auth when no token is stored.
-    if (!getStoredToken() && window.location.pathname === '/auth') {
+    const params = new URLSearchParams(window.location.search);
+    const isOAuthReturn = params.get('oauth') === '1';
+    const isPublicAuthRoute =
+      window.location.pathname === '/auth' ||
+      window.location.pathname === '/verify-email' ||
+      window.location.pathname === '/reset-password';
+
+    if (!getStoredToken() && isPublicAuthRoute && !isOAuthReturn) {
       setLoading(false);
       return;
     }
@@ -78,7 +96,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     setUser(res.user);
     setStats((res.stats as AuthStats) ?? null);
-    // Fetch fresh stats if backend omitted them in login response
+    setDevVerification(null);
     if (!res.stats) {
       try {
         const me = await api.me();
@@ -98,6 +116,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     setUser(res.user);
     setStats((res.stats as AuthStats) ?? null);
+    setDevVerification(res.devVerification ?? null);
     if (!res.stats) {
       try {
         const me = await api.me();
@@ -107,6 +126,44 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Keep register result
       }
     }
+    return { devVerification: res.devVerification };
+  }, []);
+
+  const continueAsGuest = useCallback(async (displayName?: string) => {
+    const res = await api.loginAsGuest(displayName ? { displayName } : {});
+    if (res.token) {
+      setStoredToken(res.token);
+      setToken(res.token);
+    }
+    setUser(res.user);
+    setStats((res.stats as AuthStats) ?? null);
+    setDevVerification(null);
+  }, []);
+
+  const upgradeGuest = useCallback(async (data: UpgradeGuestRequest) => {
+    const res = await api.upgradeGuest(data);
+    setUser(res.user);
+    setStats((res.stats as AuthStats) ?? null);
+    setDevVerification(res.devVerification ?? null);
+    return { devVerification: res.devVerification };
+  }, []);
+
+  const verifyEmail = useCallback(async (data: VerifyEmailRequest) => {
+    const res = await api.verifyEmail(data);
+    setUser(res.user);
+    setStats((res.stats as AuthStats) ?? null);
+    setDevVerification(null);
+  }, []);
+
+  const resendVerification = useCallback(async (email?: string) => {
+    const res = await api.resendVerification(email ? { email } : {});
+    if (res.devVerification) {
+      setDevVerification(res.devVerification);
+    }
+    return {
+      devVerification: res.devVerification,
+      alreadyVerified: res.alreadyVerified,
+    };
   }, []);
 
   const logout = useCallback(async () => {
@@ -119,6 +176,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setToken(null);
     setUser(null);
     setStats(null);
+    setDevVerification(null);
   }, []);
 
   const setUserAndStats = useCallback((nextUser: UserPublic, nextStats?: AuthStats | null) => {
@@ -134,13 +192,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       stats,
       token,
       loading,
+      devVerification,
       login,
       register,
+      continueAsGuest,
+      upgradeGuest,
+      verifyEmail,
+      resendVerification,
       logout,
       refreshMe,
       setUserAndStats,
     }),
-    [user, stats, token, loading, login, register, logout, refreshMe, setUserAndStats],
+    [
+      user,
+      stats,
+      token,
+      loading,
+      devVerification,
+      login,
+      register,
+      continueAsGuest,
+      upgradeGuest,
+      verifyEmail,
+      resendVerification,
+      logout,
+      refreshMe,
+      setUserAndStats,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
