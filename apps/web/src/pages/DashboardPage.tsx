@@ -1,25 +1,32 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  Building2,
   Clock,
+  Command,
   Copy,
   FilePlus2,
   Folder as FolderIcon,
   FolderInput,
   FolderPlus,
+  Keyboard,
   LayoutGrid,
   Layers,
   List,
   LogOut,
+  MailCheck,
   Menu,
   MoreHorizontal,
   Pencil,
   Plus,
   RotateCcw,
   Search,
+  Settings,
   Share2,
   Star,
   Trash2,
+  Upload,
+  UserRound,
   Users,
   X,
   FileText,
@@ -32,9 +39,12 @@ import {
   type DocumentScope,
   type DocumentType,
   type Folder,
+  type Organization,
 } from '@collabstudio/shared';
 import { api } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
+import { LanguageToggle, useI18n } from '@/context/I18nContext';
+import { NotificationBell } from '@/components/studio/NotificationBell';
 import { Avatar } from '@/components/ui/Avatar';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -47,6 +57,12 @@ import { CreateDocumentModal } from '@/components/studio/CreateDocumentModal';
 import { FolderModal } from '@/components/studio/FolderModal';
 import { ShareModal } from '@/components/studio/ShareModal';
 import { ConfirmModal } from '@/components/studio/ConfirmModal';
+import { VerifyEmailModal } from '@/components/studio/VerifyEmailModal';
+import { UpgradeGuestModal } from '@/components/studio/UpgradeGuestModal';
+import {
+  CreateOrganizationModal,
+  OrganizationSettingsModal,
+} from '@/components/studio/OrganizationModal';
 import { DocTypeBadge, DocTypeIcon, ROLE_LABELS } from '@/components/studio/DocTypeBadge';
 import { cn, formatRelativeTime } from '@/lib/utils';
 
@@ -69,9 +85,26 @@ const TYPE_FILTERS: Array<{ id: DocumentType | 'all'; label: string }> = [
 type ViewMode = 'grid' | 'list';
 
 export function DashboardPage() {
-  const { user, logout } = useAuth();
+  const { user, devVerification, logout } = useAuth();
+  const { t } = useI18n();
   const { toast } = useToast();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const importInputRef = useRef<HTMLInputElement>(null);
+
+  const [organizations, setOrganizations] = useState<Organization[]>([]);
+  const [activeOrgId, setActiveOrgId] = useState<string | null>(() => searchParams.get('org'));
+  const [importingFile, setImportingFile] = useState(false);
+
+  useEffect(() => {
+    const paramOrg = searchParams.get('org');
+    if (paramOrg && paramOrg !== activeOrgId) {
+      setActiveOrgId(paramOrg);
+      setScope('all');
+      setSelectedFolderId(null);
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, activeOrgId, setSearchParams]);
 
   const [scope, setScope] = useState<DocumentScope>('all');
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
@@ -92,6 +125,10 @@ export function DashboardPage() {
   const [editingFolder, setEditingFolder] = useState<Folder | null>(null);
   const [folderToDelete, setFolderToDelete] = useState<Folder | null>(null);
   const [deletingFolder, setDeletingFolder] = useState(false);
+  const [verifyModalOpen, setVerifyModalOpen] = useState(false);
+  const [upgradeGuestModalOpen, setUpgradeGuestModalOpen] = useState(false);
+  const [createOrgModalOpen, setCreateOrgModalOpen] = useState(false);
+  const [orgSettingsModalOpen, setOrgSettingsModalOpen] = useState(false);
 
   const [renameDoc, setRenameDoc] = useState<DocumentRecord | null>(null);
   const [renameValue, setRenameValue] = useState('');
@@ -111,14 +148,23 @@ export function DashboardPage() {
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
 
-  const loadFolders = useCallback(async () => {
+  const loadOrganizations = useCallback(async () => {
     try {
-      const res = await api.listFolders();
-      setFolders(res.folders ?? []);
+      const res = await api.listOrganizations();
+      setOrganizations(res.organizations ?? []);
     } catch {
       // Keep previous list on transient failure
     }
   }, []);
+
+  const loadFolders = useCallback(async () => {
+    try {
+      const res = await api.listFolders(activeOrgId);
+      setFolders(res.folders ?? []);
+    } catch {
+      // Keep previous list on transient failure
+    }
+  }, [activeOrgId]);
 
   const loadDocuments = useCallback(async () => {
     setLoadingDocs(true);
@@ -126,6 +172,7 @@ export function DashboardPage() {
       const res = await api.listDocuments({
         scope: selectedFolderId ? 'all' : scope,
         folderId: selectedFolderId ?? undefined,
+        orgId: activeOrgId ?? undefined,
         type: typeFilter === 'all' ? undefined : typeFilter,
         q: debouncedQuery || undefined,
       });
@@ -139,7 +186,11 @@ export function DashboardPage() {
     } finally {
       setLoadingDocs(false);
     }
-  }, [scope, selectedFolderId, typeFilter, debouncedQuery, toast]);
+  }, [scope, selectedFolderId, activeOrgId, typeFilter, debouncedQuery, toast]);
+
+  useEffect(() => {
+    void loadOrganizations();
+  }, [loadOrganizations]);
 
   useEffect(() => {
     void loadFolders();
@@ -148,6 +199,11 @@ export function DashboardPage() {
   useEffect(() => {
     void loadDocuments();
   }, [loadDocuments]);
+
+  const activeOrg = useMemo(
+    () => (activeOrgId ? organizations.find((o) => o.id === activeOrgId) ?? null : null),
+    [activeOrgId, organizations],
+  );
 
   const folderMap = useMemo(() => {
     const map = new Map<string, Folder>();
@@ -159,8 +215,11 @@ export function DashboardPage() {
     if (selectedFolderId) {
       return folderMap.get(selectedFolderId)?.name ?? 'Folder';
     }
+    if (activeOrg && scope === 'all') {
+      return activeOrg.name;
+    }
     return SCOPE_ITEMS.find((s) => s.id === scope)?.label ?? 'All Files';
-  }, [selectedFolderId, folderMap, scope]);
+  }, [selectedFolderId, folderMap, activeOrg, scope]);
 
   const openCreateModal = (type: DocumentType) => {
     setCreateInitialType(type);
@@ -173,11 +232,45 @@ export function DashboardPage() {
     type: DocumentType;
     folderId: string | null;
     template: string;
+    customTemplateId?: string | null;
   }) => {
-    const res = await api.createDocument(data);
+    const res = await api.createDocument({
+      title: data.title,
+      type: data.type,
+      folderId: data.folderId,
+      template: data.template,
+      customTemplateId: data.customTemplateId ?? undefined,
+      orgId: activeOrgId ?? null,
+    });
     toast({ tone: 'success', title: `Created "${res.document.title}"` });
     void loadFolders();
     navigate(`/doc/${encodeURIComponent(res.document.id)}`);
+  };
+
+  const handleImportMarkdownFile = async (file: File) => {
+    setImportingFile(true);
+    try {
+      const content = await file.text();
+      const baseTitle = file.name.replace(/\.(md|markdown|txt)$/i, '').trim() || 'Imported Document';
+      const res = await api.createDocument({
+        title: baseTitle.slice(0, 120),
+        type: 'doc',
+        folderId: selectedFolderId ?? null,
+        orgId: activeOrgId ?? null,
+        initialMarkdown: content,
+      });
+      toast({ tone: 'success', title: `Imported "${res.document.title}"` });
+      void loadFolders();
+      navigate(`/doc/${encodeURIComponent(res.document.id)}`);
+    } catch (err) {
+      toast({
+        tone: 'danger',
+        title: 'Import failed',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setImportingFile(false);
+    }
   };
 
   const handleSaveFolder = async (data: { name: string; color: string }) => {
@@ -186,7 +279,7 @@ export function DashboardPage() {
       setFolders((prev) => prev.map((f) => (f.id === editingFolder.id ? { ...f, ...res.folder } : f)));
       toast({ tone: 'success', title: 'Folder updated' });
     } else {
-      const res = await api.createFolder(data);
+      const res = await api.createFolder({ ...data, orgId: activeOrgId ?? null });
       setFolders((prev) => [...prev, res.folder]);
       toast({ tone: 'success', title: `Created folder "${res.folder.name}"` });
     }
@@ -535,6 +628,100 @@ export function DashboardPage() {
           })}
         </ul>
 
+        {/* Teams / Organizations */}
+        <div className="mt-6 border-t border-border pt-4">
+          <div className="mb-1.5 flex items-center justify-between px-2.5">
+            <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-tertiary">
+              Workspaces & Teams
+            </span>
+            <button
+              type="button"
+              onClick={() => setCreateOrgModalOpen(true)}
+              aria-label="New team"
+              title="Create team"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-sm text-ink-secondary hover:bg-muted hover:text-ink"
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </button>
+          </div>
+
+          <ul className="flex flex-col gap-0.5">
+            <li>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveOrgId(null);
+                  setSelectedFolderId(null);
+                  setMobileMenuOpen(false);
+                }}
+                className={cn(
+                  'flex w-full cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-1.5 text-[13px] font-medium transition-colors',
+                  activeOrgId === null
+                    ? 'bg-brand-soft text-brand'
+                    : 'text-ink-secondary hover:bg-muted hover:text-ink',
+                )}
+              >
+                <UserRound className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                <span className="truncate">Personal</span>
+              </button>
+            </li>
+            {organizations.map((org) => {
+              const active = activeOrgId === org.id;
+              return (
+                <li key={org.id} className="group relative flex items-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveOrgId(org.id);
+                      setScope('all');
+                      setSelectedFolderId(null);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={cn(
+                      'flex w-full cursor-pointer items-center gap-2.5 rounded-sm py-1.5 pl-2.5 pr-8 text-[13px] font-medium transition-colors',
+                      active
+                        ? 'bg-brand-soft text-brand'
+                        : 'text-ink-secondary hover:bg-muted hover:text-ink',
+                    )}
+                  >
+                    <span
+                      className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] text-[10px] font-bold text-white"
+                      style={{ backgroundColor: org.avatarColor }}
+                      aria-hidden="true"
+                    >
+                      {org.name.slice(0, 1).toUpperCase()}
+                    </span>
+                    <span className="truncate">{org.name}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Team settings for ${org.name}`}
+                    title="Team settings & members"
+                    onClick={() => {
+                      setActiveOrgId(org.id);
+                      setOrgSettingsModalOpen(true);
+                    }}
+                    className="absolute right-1 flex h-6 w-6 cursor-pointer items-center justify-center rounded-sm text-ink-tertiary opacity-100 hover:bg-border hover:text-ink sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100"
+                  >
+                    <Settings className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              );
+            })}
+            {organizations.length === 0 && (
+              <li>
+                <button
+                  type="button"
+                  onClick={() => setCreateOrgModalOpen(true)}
+                  className="w-full cursor-pointer rounded-sm px-2.5 py-1.5 text-left text-[12px] text-ink-tertiary hover:bg-muted hover:text-ink-secondary"
+                >
+                  + Create Team
+                </button>
+              </li>
+            )}
+          </ul>
+        </div>
+
         {/* Folders */}
         <div className="mt-6 border-t border-border pt-4">
           <div className="mb-1.5 flex items-center justify-between px-2.5">
@@ -705,13 +892,59 @@ export function DashboardPage() {
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search files…"
+              placeholder={t('action.search')}
               aria-label="Search files"
               className="h-9 w-full rounded-sm border border-border bg-canvas pl-9 pr-3 text-[13px] text-ink placeholder:text-ink-tertiary transition-colors hover:border-border-strong focus:border-brand focus:bg-surface focus:outline-2 focus:outline-offset-0 focus:outline-brand/20"
             />
           </div>
 
-          <div className="ml-auto flex shrink-0 items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".md,.markdown,.txt,text/markdown,text/plain"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void handleImportMarkdownFile(f);
+                e.target.value = '';
+              }}
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              loading={importingFile}
+              leftIcon={<Upload className="h-3.5 w-3.5" />}
+              onClick={() => importInputRef.current?.click()}
+              title={t('action.import')}
+            >
+              <span className="hidden sm:inline">{t('action.import')}</span>
+            </Button>
+
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new Event('collab:open-palette'))}
+              title="Command palette (Cmd/Ctrl+K)"
+              aria-label="Command palette"
+              className="hidden h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-canvas px-2 text-[12px] font-medium text-ink-secondary transition-colors hover:bg-muted hover:text-ink md:inline-flex"
+            >
+              <Command className="h-3.5 w-3.5" />
+              <span className="font-mono text-[11px]">⌘K</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new Event('collab:open-shortcuts'))}
+              title="Keyboard shortcuts (?)"
+              aria-label="Keyboard shortcuts"
+              className="hidden h-8 w-8 cursor-pointer items-center justify-center rounded-md text-ink-secondary transition-colors hover:bg-muted hover:text-ink md:inline-flex"
+            >
+              <Keyboard className="h-4 w-4" />
+            </button>
+
+            <LanguageToggle />
+            <NotificationBell />
+
             {/* Grid / List toggle */}
             <div className="inline-flex rounded-sm border border-border bg-canvas p-0.5">
               <button
@@ -742,10 +975,75 @@ export function DashboardPage() {
           </div>
         </header>
 
+        {/* Guest mode banner */}
+        {user?.isGuest && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-warning-soft px-4 py-2 text-[13px] text-ink sm:px-6">
+            <div className="flex items-center gap-2">
+              <UserRound className="h-4 w-4 shrink-0 text-warning" strokeWidth={1.75} />
+              <span>
+                <strong className="font-semibold">Guest mode</strong> — your work is active for this
+                session. Create an account to keep your files permanently.
+              </span>
+            </div>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={() => setUpgradeGuestModalOpen(true)}
+            >
+              Create account to save work
+            </Button>
+          </div>
+        )}
+
+        {/* Unverified email banner */}
+        {user && !user.isGuest && !user.emailVerified && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-brand-soft px-4 py-2 text-[13px] text-ink sm:px-6">
+            <div className="flex flex-wrap items-center gap-2">
+              <MailCheck className="h-4 w-4 shrink-0 text-brand" strokeWidth={1.75} />
+              <span>
+                Verify <strong className="font-semibold">{user.email}</strong> to confirm your
+                account.
+              </span>
+              {devVerification && (
+                <span className="rounded-xs bg-surface px-2 py-0.5 font-mono text-[12px] font-semibold text-brand">
+                  Code: {devVerification.code}
+                </span>
+              )}
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setVerifyModalOpen(true)}
+            >
+              Verify email
+            </Button>
+          </div>
+        )}
+
         {/* Content */}
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div>
+              {activeOrg && (
+                <div className="mb-1.5 flex items-center gap-2">
+                  <Badge variant="brand">
+                    <Building2 className="mr-1 h-3 w-3" />
+                    Team Workspace
+                  </Badge>
+                  <button
+                    type="button"
+                    onClick={() => setOrgSettingsModalOpen(true)}
+                    className="inline-flex cursor-pointer items-center gap-1 text-[12px] font-medium text-ink-secondary hover:text-brand"
+                  >
+                    <Settings className="h-3.5 w-3.5" />
+                    <span>
+                      Members ({activeOrg.memberCount ?? 1}) & Settings
+                    </span>
+                  </button>
+                </div>
+              )}
               <h1 className="font-display text-[28px] font-bold leading-tight tracking-[-0.02em] text-ink">
                 {activeHeading}
               </h1>
@@ -1025,6 +1323,7 @@ export function DashboardPage() {
         initialType={createInitialType}
         folders={folders}
         defaultFolderId={selectedFolderId}
+        orgId={activeOrgId}
         onCreate={handleCreateDocument}
       />
 
@@ -1148,6 +1447,47 @@ export function DashboardPage() {
         confirmLabel="Delete forever"
         danger
         loading={deletingDoc}
+      />
+
+      {/* Email Verification Modal */}
+      <VerifyEmailModal open={verifyModalOpen} onClose={() => setVerifyModalOpen(false)} />
+
+      {/* Guest -> Full Account Upgrade Modal */}
+      <UpgradeGuestModal
+        open={upgradeGuestModalOpen}
+        onClose={() => setUpgradeGuestModalOpen(false)}
+        onUpgraded={() => setVerifyModalOpen(true)}
+      />
+
+      {/* Create Team / Organization Modal */}
+      <CreateOrganizationModal
+        open={createOrgModalOpen}
+        onClose={() => setCreateOrgModalOpen(false)}
+        onCreated={(org) => {
+          setOrganizations((prev) => [...prev, org]);
+          setActiveOrgId(org.id);
+          setScope('all');
+          setSelectedFolderId(null);
+        }}
+      />
+
+      {/* Team Settings & Members Modal */}
+      <OrganizationSettingsModal
+        open={orgSettingsModalOpen}
+        org={activeOrg}
+        onClose={() => setOrgSettingsModalOpen(false)}
+        onUpdated={(updated) => {
+          setOrganizations((prev) =>
+            prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)),
+          );
+        }}
+        onDeletedOrLeft={(orgId) => {
+          setOrganizations((prev) => prev.filter((o) => o.id !== orgId));
+          if (activeOrgId === orgId) {
+            setActiveOrgId(null);
+            setSelectedFolderId(null);
+          }
+        }}
       />
     </div>
   );

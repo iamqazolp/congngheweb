@@ -4,17 +4,25 @@ import {
   Activity,
   ArrowLeft,
   Check,
+  CheckCircle2,
   KeyRound,
   LogOut,
+  MailCheck,
+  MonitorSmartphone,
+  ShieldOff,
   User as UserIcon,
 } from 'lucide-react';
-import { AVATAR_COLORS, type ActivityLog } from '@collabstudio/shared';
+import { AVATAR_COLORS, type ActiveSessionInfo, type ActivityLog } from '@collabstudio/shared';
 import { api } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
+import { LanguageToggle, useI18n } from '@/context/I18nContext';
 import { Avatar } from '@/components/ui/Avatar';
+import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { useToast } from '@/components/ui/Toast';
+import { VerifyEmailModal } from '@/components/studio/VerifyEmailModal';
+import { UpgradeGuestModal } from '@/components/studio/UpgradeGuestModal';
 import { cn, formatRelativeTime } from '@/lib/utils';
 
 function formatActionLabel(action: string): string {
@@ -25,6 +33,7 @@ function formatActionLabel(action: string): string {
 
 export function AccountPage() {
   const { user, stats, logout, setUserAndStats, refreshMe } = useAuth();
+  const { t } = useI18n();
   const { toast } = useToast();
   const navigate = useNavigate();
 
@@ -41,9 +50,15 @@ export function AccountPage() {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [savingPassword, setSavingPassword] = useState(false);
 
-  // Activity log state
+  // Activity log & Active Sessions state
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(true);
+  const [sessions, setSessions] = useState<ActiveSessionInfo[]>([]);
+  const [loadingSessions, setLoadingSessions] = useState(true);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [revokingOthers, setRevokingOthers] = useState(false);
+  const [verifyModalOpen, setVerifyModalOpen] = useState(false);
+  const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
 
   useEffect(() => {
     void refreshMe();
@@ -61,19 +76,74 @@ export function AccountPage() {
     let cancelled = false;
     (async () => {
       setLoadingLogs(true);
+      setLoadingSessions(true);
       try {
-        const res = await api.myActivity();
-        if (!cancelled) setLogs(res.activities ?? []);
+        const [actRes, sessRes] = await Promise.all([api.myActivity(), api.listSessions()]);
+        if (!cancelled) {
+          setLogs(actRes.activities ?? []);
+          setSessions(sessRes.sessions ?? []);
+        }
       } catch {
-        if (!cancelled) setLogs([]);
+        if (!cancelled) {
+          setLogs([]);
+          setSessions([]);
+        }
       } finally {
-        if (!cancelled) setLoadingLogs(false);
+        if (!cancelled) {
+          setLoadingLogs(false);
+          setLoadingSessions(false);
+        }
       }
     })();
     return () => {
       cancelled = true;
     };
   }, []);
+
+  const handleRevokeSession = async (sessionId: string) => {
+    setRevokingId(sessionId);
+    try {
+      const res = await api.revokeSession(sessionId);
+      if (res.revokedCurrent) {
+        await logout();
+        navigate('/auth', { replace: true });
+        return;
+      }
+      setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+      toast({ tone: 'success', title: 'Session revoked' });
+    } catch (err) {
+      toast({
+        tone: 'danger',
+        title: 'Could not revoke session',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setRevokingId(null);
+    }
+  };
+
+  const handleRevokeOtherSessions = async () => {
+    setRevokingOthers(true);
+    try {
+      const res = await api.revokeOtherSessions();
+      setSessions((prev) => prev.filter((s) => s.isCurrent));
+      toast({
+        tone: 'success',
+        title:
+          res.revokedCount > 0
+            ? `Signed out ${res.revokedCount} other session${res.revokedCount === 1 ? '' : 's'}`
+            : 'No other active sessions found',
+      });
+    } catch (err) {
+      toast({
+        tone: 'danger',
+        title: 'Could not sign out other devices',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setRevokingOthers(false);
+    }
+  };
 
   const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault();
@@ -154,33 +224,68 @@ export function AccountPage() {
           <span className="h-4 w-px bg-border" aria-hidden="true" />
           <span className="font-display text-[16px] font-semibold text-ink">Account</span>
         </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => void handleSignOut()}
-          leftIcon={<LogOut className="h-4 w-4" />}
-        >
-          Sign out
-        </Button>
+        <div className="flex items-center gap-2">
+          <LanguageToggle />
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => void handleSignOut()}
+            leftIcon={<LogOut className="h-4 w-4" />}
+          >
+            {t('nav.signOut')}
+          </Button>
+        </div>
       </header>
 
       <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
         {/* Page Heading */}
-        <div className="flex flex-wrap items-center gap-4">
-          <Avatar
-            name={displayName || user?.displayName || 'U'}
-            color={avatarColor}
-            size="lg"
-            className="h-14 w-14 text-[18px]"
-          />
-          <div className="min-w-0">
-            <h1 className="font-display text-[28px] font-bold leading-tight tracking-[-0.02em] text-ink">
-              {displayName || user?.displayName}
-            </h1>
-            <p className="mt-0.5 text-[14px] text-ink-secondary">
-              @{user?.username} · {user?.email}
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-4">
+            <Avatar
+              name={displayName || user?.displayName || 'U'}
+              color={avatarColor}
+              size="lg"
+              className="h-14 w-14 text-[18px]"
+            />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="font-display text-[28px] font-bold leading-tight tracking-[-0.02em] text-ink">
+                  {displayName || user?.displayName}
+                </h1>
+                {user?.isGuest ? (
+                  <Badge variant="warning">Guest session</Badge>
+                ) : user?.emailVerified ? (
+                  <Badge variant="success">
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    Email verified
+                  </Badge>
+                ) : (
+                  <Badge variant="warning">Unverified email</Badge>
+                )}
+              </div>
+              <p className="mt-0.5 text-[14px] text-ink-secondary">
+                @{user?.username} · {user?.isGuest ? 'Temporary guest workspace' : user?.email}
+              </p>
+            </div>
           </div>
+
+          {user?.isGuest ? (
+            <Button variant="primary" size="sm" onClick={() => setUpgradeModalOpen(true)}>
+              Create account to save work
+            </Button>
+          ) : (
+            user &&
+            !user.emailVerified && (
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<MailCheck className="h-4 w-4" />}
+                onClick={() => setVerifyModalOpen(true)}
+              >
+                Verify email
+              </Button>
+            )
+          )}
         </div>
 
         {/* Overview Stats Row — clean hairline grid, zero nested cards */}
@@ -319,6 +424,71 @@ export function AccountPage() {
           </section>
         </div>
 
+        {/* Active Sessions */}
+        <section className="mt-8 rounded-lg border border-border bg-surface p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <MonitorSmartphone className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
+                <h2 className="font-display text-[20px] font-semibold text-ink">
+                  {t('sessions.title')}
+                </h2>
+              </div>
+              <p className="mt-1 text-[13.5px] text-ink-secondary">{t('sessions.subtitle')}</p>
+            </div>
+            {sessions.filter((s) => !s.isCurrent).length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                loading={revokingOthers}
+                leftIcon={<ShieldOff className="h-3.5 w-3.5" />}
+                onClick={() => void handleRevokeOtherSessions()}
+              >
+                {t('sessions.revokeOthers')}
+              </Button>
+            )}
+          </div>
+
+          {loadingSessions ? (
+            <p className="mt-4 text-[14px] text-ink-secondary">Loading active sessions…</p>
+          ) : sessions.length === 0 ? (
+            <p className="mt-4 text-[14px] text-ink-secondary">No active sessions found.</p>
+          ) : (
+            <ul className="mt-4 divide-y divide-border">
+              {sessions.map((sess) => (
+                <li
+                  key={sess.id}
+                  className="flex flex-wrap items-center justify-between gap-3 py-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[14px] font-medium text-ink">
+                        {sess.deviceLabel}
+                      </span>
+                      {sess.isCurrent && <Badge variant="success">{t('sessions.current')}</Badge>}
+                    </div>
+                    <p className="mt-0.5 font-mono text-[11.5px] text-ink-tertiary">
+                      Signed in {formatRelativeTime(sess.createdAt)} · Last active{' '}
+                      {formatRelativeTime(sess.lastSeenAt)}
+                    </p>
+                  </div>
+                  {!sess.isCurrent && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      loading={revokingId === sess.id}
+                      onClick={() => void handleRevokeSession(sess.id)}
+                      className="text-danger hover:bg-danger-soft hover:text-danger"
+                    >
+                      {t('sessions.revoke')}
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
         {/* Recent Activity Log */}
         <section className="mt-8 rounded-lg border border-border bg-surface p-6">
           <div className="flex items-center gap-2">
@@ -369,6 +539,13 @@ export function AccountPage() {
           )}
         </section>
       </main>
+
+      <VerifyEmailModal open={verifyModalOpen} onClose={() => setVerifyModalOpen(false)} />
+      <UpgradeGuestModal
+        open={upgradeModalOpen}
+        onClose={() => setUpgradeModalOpen(false)}
+        onUpgraded={() => setVerifyModalOpen(true)}
+      />
     </div>
   );
 }

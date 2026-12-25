@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
+  BookmarkPlus,
   CheckCircle2,
   CloudOff,
   Download,
   History,
+  Keyboard,
   Loader2,
   MessageSquare,
+  MessageSquareText,
   Play,
   RefreshCw,
   Share2,
@@ -16,6 +19,7 @@ import {
 import {
   canEdit,
   type ChatMessage,
+  type DocumentComment,
   type DocumentRecord,
   type Role,
   type RoomEvent,
@@ -31,14 +35,18 @@ import type { EditorExportHandle } from '@/editors/types';
 import { Avatar } from '@/components/ui/Avatar';
 import { Button } from '@/components/ui/Button';
 import { Dropdown, type DropdownItem } from '@/components/ui/Dropdown';
+import { Input } from '@/components/ui/Input';
+import { Modal } from '@/components/ui/Modal';
 import { useToast } from '@/components/ui/Toast';
 import { DocTypeBadge, ROLE_LABELS } from '@/components/studio/DocTypeBadge';
 import { ShareModal } from '@/components/studio/ShareModal';
 import { ChatDrawer } from '@/components/studio/ChatDrawer';
+import { CommentsDrawer } from '@/components/studio/CommentsDrawer';
 import { HistoryDrawer } from '@/components/studio/HistoryDrawer';
+import { NotificationBell } from '@/components/studio/NotificationBell';
 import { cn } from '@/lib/utils';
 
-type ActiveDrawer = 'chat' | 'history' | null;
+type ActiveDrawer = 'chat' | 'comments' | 'history' | null;
 
 function downloadTextFile(filename: string, content: string, mime: string) {
   const blob = new Blob([content], { type: mime });
@@ -130,8 +138,31 @@ function EditorRoom({
   const [loadingChat, setLoadingChat] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
 
+  // Inline Comments state
+  const [comments, setComments] = useState<DocumentComment[]>([]);
+  const [loadingComments, setLoadingComments] = useState(false);
+  const [commentAnchor, setCommentAnchor] = useState<string>('');
+
+  // Save as Template modal state
+  const [saveTplOpen, setSaveTplOpen] = useState(false);
+  const [tplTitle, setTplTitle] = useState('');
+  const [tplDesc, setTplDesc] = useState('');
+  const [savingTpl, setSavingTpl] = useState(false);
+
   const activeDrawerRef = useRef<ActiveDrawer>(null);
   activeDrawerRef.current = activeDrawer;
+
+  const loadComments = useCallback(async () => {
+    setLoadingComments(true);
+    try {
+      const res = await api.listComments(doc.id, shareToken);
+      setComments(res.comments ?? []);
+    } catch {
+      // Ignore if unavailable
+    } finally {
+      setLoadingComments(false);
+    }
+  }, [doc.id, shareToken]);
 
   useEffect(() => {
     setRole(initialRole);
@@ -187,9 +218,11 @@ function EditorRoom({
           title: 'Version restored',
           description: `${event.restoredByName} restored "${event.label}".`,
         });
+      } else if (event.type === 'comment_updated') {
+        void loadComments();
       }
     },
-    [appendUniqueMessage, doc, navigate, onDocChange, onRoleChange, toast, user?.id],
+    [appendUniqueMessage, doc, loadComments, navigate, onDocChange, onRoleChange, toast, user?.id],
   );
 
   const { ydoc, provider, status, synced, offlineReady, collaborators } = useYjsRoom({
@@ -205,7 +238,7 @@ function EditorRoom({
     onRoomEvent: handleRoomEvent,
   });
 
-  // Load initial chat messages
+  // Load initial chat messages & comments
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -219,10 +252,11 @@ function EditorRoom({
         if (!cancelled) setLoadingChat(false);
       }
     })();
+    void loadComments();
     return () => {
       cancelled = true;
     };
-  }, [doc.id, shareToken]);
+  }, [doc.id, shareToken, loadComments]);
 
   const userCanEdit = canEdit(role);
 
@@ -254,13 +288,51 @@ function EditorRoom({
     }
   };
 
-  const toggleDrawer = (drawer: 'chat' | 'history') => {
+  const toggleDrawer = (drawer: 'chat' | 'comments' | 'history') => {
     setActiveDrawer((prev) => {
       const next = prev === drawer ? null : drawer;
       if (next === 'chat') setUnreadCount(0);
+      if (next === 'comments') {
+        const selected = exportRef.current?.getSelectedText?.() ?? '';
+        setCommentAnchor(selected);
+        void loadComments();
+      }
       return next;
     });
   };
+
+  const handleSaveAsTemplate = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = tplTitle.trim();
+    if (!trimmed) return;
+    setSavingTpl(true);
+    try {
+      await api.saveDocumentAsTemplate(doc.id, {
+        title: trimmed,
+        description: tplDesc.trim(),
+        orgId: doc.orgId ?? null,
+      });
+      setSaveTplOpen(false);
+      toast({
+        tone: 'success',
+        title: 'Template saved',
+        description: `"${trimmed}" is now available in Create New File.`,
+      });
+    } catch (err) {
+      toast({
+        tone: 'danger',
+        title: 'Could not save template',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSavingTpl(false);
+    }
+  };
+
+  const openCommentsCount = useMemo(
+    () => comments.filter((c) => !c.parentId && !c.resolvedAt).length,
+    [comments],
+  );
 
   const safeSlug = useMemo(
     () =>
@@ -272,8 +344,40 @@ function EditorRoom({
   );
 
   const exportItems = useMemo<DropdownItem[]>(() => {
+    const saveTemplateItem: DropdownItem = {
+      id: 'save-template',
+      label: 'Save as Template…',
+      icon: <BookmarkPlus className="h-3.5 w-3.5" />,
+      dividerBefore: true,
+      onSelect: () => {
+        setTplTitle(`${doc.title} Template`.slice(0, 80));
+        setTplDesc('');
+        setSaveTplOpen(true);
+      },
+    };
+
     if (doc.type === 'doc') {
       return [
+        {
+          id: 'docx',
+          label: 'Export Word (.docx)',
+          onSelect: async () => {
+            try {
+              if (!exportRef.current?.exportDocx) {
+                toast({ tone: 'warning', title: 'DOCX export unavailable yet' });
+                return;
+              }
+              await exportRef.current.exportDocx();
+              toast({ tone: 'success', title: 'Exported Word (.docx)' });
+            } catch (err) {
+              toast({
+                tone: 'danger',
+                title: 'Export failed',
+                description: err instanceof Error ? err.message : undefined,
+              });
+            }
+          },
+        },
         {
           id: 'md',
           label: 'Export Markdown (.md)',
@@ -306,6 +410,7 @@ function EditorRoom({
           dividerBefore: true,
           onSelect: () => window.print(),
         },
+        saveTemplateItem,
       ];
     }
 
@@ -331,6 +436,7 @@ function EditorRoom({
             }
           },
         },
+        saveTemplateItem,
       ];
     }
 
@@ -375,8 +481,9 @@ function EditorRoom({
           }
         },
       },
+      saveTemplateItem,
     ];
-  }, [doc.type, safeSlug, toast]);
+  }, [doc.title, doc.type, safeSlug, toast]);
 
   const visibleCollaborators = collaborators.slice(0, 4);
   const overflowCount = Math.max(0, collaborators.length - visibleCollaborators.length);
@@ -472,6 +579,19 @@ function EditorRoom({
           />
 
           <Button
+            variant="ghost"
+            size="icon"
+            title="Keyboard shortcuts (?)"
+            aria-label="Keyboard shortcuts"
+            className="hidden md:inline-flex"
+            onClick={() => window.dispatchEvent(new Event('collab:open-shortcuts'))}
+          >
+            <Keyboard className="h-4 w-4" />
+          </Button>
+
+          <NotificationBell />
+
+          <Button
             variant={activeDrawer === 'history' ? 'secondary' : 'ghost'}
             size="icon"
             title="Version history"
@@ -481,6 +601,28 @@ function EditorRoom({
           >
             <History className="h-4 w-4" />
           </Button>
+
+          <button
+            type="button"
+            title="Inline comments"
+            aria-label={`Comments${openCommentsCount > 0 ? ` (${openCommentsCount} open)` : ''}`}
+            aria-pressed={activeDrawer === 'comments'}
+            onClick={() => toggleDrawer('comments')}
+            className={cn(
+              'relative flex h-8 w-8 cursor-pointer items-center justify-center rounded-sm transition-colors',
+              'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand',
+              activeDrawer === 'comments'
+                ? 'bg-muted text-ink'
+                : 'text-ink-secondary hover:bg-muted hover:text-ink',
+            )}
+          >
+            <MessageSquareText className="h-4 w-4" />
+            {openCommentsCount > 0 && (
+              <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-600 px-1 font-mono text-[10px] font-semibold leading-none text-white">
+                {openCommentsCount > 9 ? '9+' : openCommentsCount}
+              </span>
+            )}
+          </button>
 
           <button
             type="button"
@@ -552,6 +694,19 @@ function EditorRoom({
       </main>
 
       {/* Drawers */}
+      <CommentsDrawer
+        open={activeDrawer === 'comments'}
+        onClose={() => setActiveDrawer(null)}
+        documentId={doc.id}
+        role={role}
+        currentUserId={user?.id ?? ''}
+        shareToken={shareToken}
+        comments={comments}
+        loading={loadingComments}
+        defaultAnchorLabel={commentAnchor}
+        onChanged={() => void loadComments()}
+      />
+
       <ChatDrawer
         open={activeDrawer === 'chat'}
         onClose={() => setActiveDrawer(null)}
@@ -570,6 +725,49 @@ function EditorRoom({
         role={role}
         shareToken={shareToken}
       />
+
+      {/* Save as Custom Template Modal */}
+      <Modal
+        open={saveTplOpen}
+        onClose={() => setSaveTplOpen(false)}
+        title="Save as Reusable Template"
+        description="Capture the current document content so you or your team can start new files from it."
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setSaveTplOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={savingTpl}
+              type="submit"
+              form="save-template-form"
+            >
+              Save template
+            </Button>
+          </>
+        }
+      >
+        <form id="save-template-form" onSubmit={handleSaveAsTemplate} className="flex flex-col gap-4">
+          <Input
+            label="Template name"
+            value={tplTitle}
+            onChange={(e) => setTplTitle(e.target.value)}
+            maxLength={80}
+            autoFocus
+            required
+          />
+          <Input
+            label="Description (optional)"
+            value={tplDesc}
+            onChange={(e) => setTplDesc(e.target.value)}
+            maxLength={240}
+            placeholder="e.g. Standard weekly engineering review"
+          />
+        </form>
+      </Modal>
 
       {/* Share Modal */}
       {user && (
