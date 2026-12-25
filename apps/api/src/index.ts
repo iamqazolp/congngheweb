@@ -11,6 +11,11 @@ import { documentRoutes } from './routes/documents';
 import { permissionRoutes, shareRoutes } from './routes/permissions';
 import { snapshotRoutes } from './routes/snapshots';
 import { chatRoutes } from './routes/chat';
+import { organizationRoutes } from './routes/organizations';
+import { commentRoutes } from './routes/comments';
+import { notificationRoutes } from './routes/notifications';
+import { templateRoutes } from './routes/templates';
+import { mediaRoutes } from './routes/media';
 
 export { CollabRoom } from './collab-room';
 
@@ -60,7 +65,12 @@ app.route('/api/documents', documentRoutes);
 app.route('/api/documents', permissionRoutes);
 app.route('/api/documents', snapshotRoutes);
 app.route('/api/documents', chatRoutes);
+app.route('/api/documents', commentRoutes);
 app.route('/api/share', shareRoutes);
+app.route('/api/orgs', organizationRoutes);
+app.route('/api/notifications', notificationRoutes);
+app.route('/api/templates', templateRoutes);
+app.route('/api/media', mediaRoutes);
 
 // WebSocket upgrade route -> CollabRoom Durable Object
 app.get('/ws/rooms/:documentId', async (c) => {

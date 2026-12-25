@@ -1,17 +1,20 @@
 import { Hono } from 'hono';
+import { getCookie, setCookie } from 'hono/cookie';
 import {
   canManagePermissions,
   canShareDocument,
   InvitePermissionRequestSchema,
   isOwner,
   TransferOwnershipRequestSchema,
+  UnlockShareLinkRequestSchema,
   UpdatePermissionRequestSchema,
   UpdateShareLinkRequestSchema,
 } from '@collabstudio/shared';
 import type { AppContextEnv } from '../env';
-import { generateId, generateShareToken } from '../lib/crypto';
+import { generateId, generateShareToken, hashPassword, sha256Hex, verifyPassword } from '../lib/crypto';
 import {
   broadcastRoomEvent,
+  createNotification,
   getDocumentCollaborators,
   logActivity,
   mapDocument,
@@ -21,6 +24,14 @@ import {
 } from '../lib/db';
 import { parseJsonBody } from '../lib/validation';
 import { optionalAuth, requireAuth } from '../middleware/auth';
+
+export function shareUnlockCookieName(docId: string): string {
+  return `collab_share_unlock_${docId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+}
+
+export async function computeShareUnlockProof(docId: string, passwordHash: string): Promise<string> {
+  return sha256Hex(`${docId}:${passwordHash}`);
+}
 
 export const permissionRoutes = new Hono<AppContextEnv>();
 
@@ -120,6 +131,16 @@ permissionRoutes.post('/:id/permissions', requireAuth, async (c) => {
     timestamp: now,
   });
 
+  await createNotification(c.env.DB, {
+    userId: targetUser.id,
+    type: existingPerm ? 'document.role_updated' : 'document.invited',
+    title: existingPerm
+      ? `${user.displayName} updated your access on "${access.document.title}"`
+      : `${user.displayName} shared "${access.document.title}" with you`,
+    body: `Your role is now ${role}.`,
+    linkUrl: `/doc/${encodeURIComponent(documentId)}`,
+  });
+
   const collaborators = await getDocumentCollaborators(c.env.DB, documentId);
   const created = collaborators.find((p) => p.userId === targetUser.id) ?? null;
 
@@ -175,6 +196,14 @@ permissionRoutes.patch('/:id/permissions/:userId', requireAuth, async (c) => {
     userId: targetUserId,
     role: parsed.data.role,
     timestamp: now,
+  });
+
+  await createNotification(c.env.DB, {
+    userId: targetUserId,
+    type: 'document.role_updated',
+    title: `${user.displayName} changed your role on "${access.document.title}"`,
+    body: `Your role is now ${parsed.data.role}.`,
+    linkUrl: `/doc/${encodeURIComponent(documentId)}`,
   });
 
   const collaborators = await getDocumentCollaborators(c.env.DB, documentId);
@@ -315,7 +344,7 @@ permissionRoutes.patch('/:id/share-link', requireAuth, async (c) => {
     return c.json({ error: 'Only the document owner can manage share links' }, 403);
   }
 
-  const { shareMode, regenerate } = parsed.data;
+  const { shareMode, regenerate, expiresInHours, password } = parsed.data;
   let nextToken = access.document.share_token;
 
   if (shareMode !== 'off' && (!nextToken || regenerate)) {
@@ -325,23 +354,56 @@ permissionRoutes.patch('/:id/share-link', requireAuth, async (c) => {
   }
 
   const now = Date.now();
+  let nextExpiresAt: number | null = access.document.share_expires_at ?? null;
+  if (expiresInHours !== undefined) {
+    nextExpiresAt = expiresInHours === null ? null : now + expiresInHours * 60 * 60 * 1000;
+  }
+
+  let nextPasswordHash: string | null = access.document.share_password_hash ?? null;
+  let nextPasswordSalt: string | null = access.document.share_password_salt ?? null;
+  if (password !== undefined) {
+    if (password === null || password.trim() === '') {
+      nextPasswordHash = null;
+      nextPasswordSalt = null;
+    } else {
+      const hashed = await hashPassword(password);
+      nextPasswordHash = hashed.hash;
+      nextPasswordSalt = hashed.salt;
+    }
+  }
+
+  if (shareMode === 'off') {
+    nextExpiresAt = null;
+    nextPasswordHash = null;
+    nextPasswordSalt = null;
+  }
+
   await c.env.DB.prepare(
-    'UPDATE documents SET share_mode = ?, share_token = ?, updated_at = ? WHERE id = ?',
+    `UPDATE documents
+     SET share_mode = ?, share_token = ?, share_expires_at = ?, share_password_hash = ?, share_password_salt = ?, updated_at = ?
+     WHERE id = ?`,
   )
-    .bind(shareMode, nextToken, now, documentId)
+    .bind(shareMode, nextToken, nextExpiresAt, nextPasswordHash, nextPasswordSalt, now, documentId)
     .run();
 
   await logActivity(c.env.DB, {
     userId: user.id,
     documentId,
     action: 'document.share_link_updated',
-    metadata: { shareMode, regenerated: Boolean(regenerate) },
+    metadata: {
+      shareMode,
+      regenerated: Boolean(regenerate),
+      hasExpiration: Boolean(nextExpiresAt),
+      hasPassword: Boolean(nextPasswordHash),
+    },
   });
 
   const updated = await resolveDocumentAccess(c.env.DB, documentId, user.id);
   return c.json({
     shareMode,
     shareToken: nextToken,
+    shareExpiresAt: nextExpiresAt,
+    shareHasPassword: Boolean(nextPasswordHash),
     document: mapDocument(updated!.document, { role: 'owner' }),
   });
 });
@@ -376,6 +438,119 @@ shareRoutes.get('/:token', optionalAuth, async (c) => {
     return c.json({ error: 'This share link is invalid or has been disabled' }, 404);
   }
 
+  if (row.share_expires_at && row.share_expires_at < Date.now()) {
+    return c.json({ error: 'This share link has expired', code: 'SHARE_EXPIRED' }, 410);
+  }
+
+  const user = c.get('user');
+  const directAccess = user
+    ? await resolveDocumentAccess(c.env.DB, row.id, user.id, { includeDeleted: false })
+    : null;
+
+  const owner = {
+    id: row.owner_id,
+    username: row.owner_username ?? '',
+    email: row.owner_email ?? '',
+    displayName: row.owner_display_name ?? 'Owner',
+    avatarColor: row.owner_avatar_color ?? '#1D4ED8',
+  };
+
+  if (row.share_password_hash && !directAccess) {
+    const cookieProof = getCookie(c, shareUnlockCookieName(row.id));
+    const expectedProof = await computeShareUnlockProof(row.id, row.share_password_hash);
+    if (!cookieProof || cookieProof !== expectedProof) {
+      return c.json({
+        documentId: row.id,
+        title: row.title,
+        type: row.type,
+        shareMode: row.share_mode,
+        effectiveRole: row.share_mode === 'editor' ? 'editor' : 'viewer',
+        owner,
+        updatedAt: row.updated_at,
+        requiresPassword: true,
+        expiresAt: row.share_expires_at ?? null,
+      });
+    }
+  }
+
+  const access =
+    directAccess ??
+    (await resolveDocumentAccess(c.env.DB, row.id, user?.id ?? null, {
+      shareToken: token,
+      includeDeleted: false,
+    }));
+
+  const shareRole = row.share_mode === 'editor' ? 'editor' : 'viewer';
+  const effectiveRole = access?.role ?? shareRole;
+
+  return c.json({
+    documentId: row.id,
+    title: row.title,
+    type: row.type,
+    shareMode: row.share_mode,
+    effectiveRole,
+    owner,
+    updatedAt: row.updated_at,
+    requiresPassword: false,
+    expiresAt: row.share_expires_at ?? null,
+    role: effectiveRole,
+    shareToken: token,
+    requiresAuth: !user,
+    document: mapDocument(row, { role: effectiveRole, includeShareToken: true }),
+  });
+});
+
+shareRoutes.post('/:token/unlock', optionalAuth, async (c) => {
+  const token = c.req.param('token').trim();
+  if (!token) {
+    return c.json({ error: 'Share token is required' }, 400);
+  }
+
+  const parsed = await parseJsonBody(c, UnlockShareLinkRequestSchema);
+  if ('response' in parsed) return parsed.response;
+
+  const row = await c.env.DB.prepare(
+    `SELECT d.*,
+            u.username AS owner_username,
+            u.email AS owner_email,
+            u.display_name AS owner_display_name,
+            u.avatar_color AS owner_avatar_color
+     FROM documents d
+     JOIN users u ON u.id = d.owner_id
+     WHERE d.share_token = ? AND d.deleted_at IS NULL AND d.share_mode != 'off'
+     LIMIT 1`,
+  )
+    .bind(token)
+    .first<DocumentRow>();
+
+  if (!row) {
+    return c.json({ error: 'This share link is invalid or has been disabled' }, 404);
+  }
+  if (row.share_expires_at && row.share_expires_at < Date.now()) {
+    return c.json({ error: 'This share link has expired', code: 'SHARE_EXPIRED' }, 410);
+  }
+
+  if (row.share_password_hash && row.share_password_salt) {
+    const valid = await verifyPassword(
+      parsed.data.password,
+      row.share_password_hash,
+      row.share_password_salt,
+    );
+    if (!valid) {
+      return c.json({ error: 'Incorrect share link password', code: 'INVALID_SHARE_PASSWORD' }, 403);
+    }
+
+    const proof = await computeShareUnlockProof(row.id, row.share_password_hash);
+    const isHttps = c.req.url.startsWith('https://');
+    setCookie(c, shareUnlockCookieName(row.id), proof, {
+      httpOnly: true,
+      path: '/',
+      sameSite: 'Lax',
+      secure: isHttps,
+      maxAge: 12 * 60 * 60,
+    });
+  }
+
   const user = c.get('user');
   const access = await resolveDocumentAccess(c.env.DB, row.id, user?.id ?? null, {
     shareToken: token,
@@ -393,6 +568,7 @@ shareRoutes.get('/:token', optionalAuth, async (c) => {
   };
 
   return c.json({
+    unlocked: true,
     documentId: row.id,
     title: row.title,
     type: row.type,
@@ -400,6 +576,8 @@ shareRoutes.get('/:token', optionalAuth, async (c) => {
     effectiveRole,
     owner,
     updatedAt: row.updated_at,
+    requiresPassword: false,
+    expiresAt: row.share_expires_at ?? null,
     role: effectiveRole,
     shareToken: token,
     requiresAuth: !user,

@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { getCookie } from 'hono/cookie';
 import * as Y from 'yjs';
 import {
   canEdit,
@@ -6,6 +7,7 @@ import {
   DocumentScopeSchema,
   DocumentTypeSchema,
   isOwner,
+  seedDocFromMarkdown,
   seedYDocFromTemplate,
   UpdateDocumentRequestSchema,
   type DocumentDetailResponse,
@@ -20,6 +22,7 @@ import {
   broadcastRoomEvent,
   fetchRoomState,
   getDocumentCollaborators,
+  getOrgMembership,
   logActivity,
   mapDocument,
   resolveDocumentAccess,
@@ -28,6 +31,7 @@ import {
 } from '../lib/db';
 import { parseJsonBody } from '../lib/validation';
 import { optionalAuth, requireAuth } from '../middleware/auth';
+import { computeShareUnlockProof, shareUnlockCookieName } from './permissions';
 
 export const documentRoutes = new Hono<AppContextEnv>();
 
@@ -45,29 +49,51 @@ documentRoutes.get('/', requireAuth, async (c) => {
   }
 
   const folderId = c.req.query('folderId');
+  const orgId = (c.req.query('orgId') ?? '').trim() || null;
   const q = (c.req.query('q') ?? '').trim();
+
+  if (orgId) {
+    const member = await getOrgMembership(c.env.DB, orgId, user.id);
+    if (!member) {
+      return c.json({ error: 'Team not found or access denied' }, 403);
+    }
+  }
 
   const where: string[] = [];
   const params: (string | number)[] = [user.id, user.id];
 
   // Scope filter
-  if (scope === 'trash') {
-    where.push('d.owner_id = ? AND d.deleted_at IS NOT NULL');
+  if (orgId) {
+    where.push('d.org_id = ?');
+    params.push(orgId);
+    if (scope === 'trash') {
+      where.push('d.deleted_at IS NOT NULL');
+    } else {
+      where.push('d.deleted_at IS NULL');
+      if (scope === 'owned') {
+        where.push('d.owner_id = ?');
+        params.push(user.id);
+      } else if (scope === 'starred') {
+        where.push('d.is_starred = 1');
+      }
+    }
+  } else if (scope === 'trash') {
+    where.push('d.org_id IS NULL AND d.owner_id = ? AND d.deleted_at IS NOT NULL');
     params.push(user.id);
   } else {
     where.push('d.deleted_at IS NULL');
     if (scope === 'owned') {
-      where.push('d.owner_id = ?');
+      where.push('d.org_id IS NULL AND d.owner_id = ?');
       params.push(user.id);
     } else if (scope === 'shared') {
       where.push('d.owner_id != ? AND dp.user_id IS NOT NULL');
       params.push(user.id);
     } else if (scope === 'starred') {
-      where.push('(d.owner_id = ? OR dp.user_id IS NOT NULL) AND d.is_starred = 1');
+      where.push('d.org_id IS NULL AND (d.owner_id = ? OR dp.user_id IS NOT NULL) AND d.is_starred = 1');
       params.push(user.id);
     } else {
-      // 'all' | 'recent'
-      where.push('(d.owner_id = ? OR dp.user_id IS NOT NULL)');
+      // 'all' | 'recent' in personal workspace
+      where.push('d.org_id IS NULL AND (d.owner_id = ? OR dp.user_id IS NOT NULL)');
       params.push(user.id);
     }
   }
@@ -102,14 +128,21 @@ documentRoutes.get('/', requireAuth, async (c) => {
 
   const sql = `
     SELECT d.*,
+           o.name AS org_name,
            u.username AS owner_username,
            u.email AS owner_email,
            u.display_name AS owner_display_name,
            u.avatar_color AS owner_avatar_color,
-           CASE WHEN d.owner_id = ? THEN 'owner' ELSE dp.role END AS my_role,
+           CASE
+             WHEN d.owner_id = ? THEN 'owner'
+             WHEN dp.role IS NOT NULL THEN dp.role
+             WHEN d.org_id IS NOT NULL THEN 'editor'
+             ELSE NULL
+           END AS my_role,
            (SELECT COUNT(*) FROM document_permissions dp2 WHERE dp2.document_id = d.id) AS collaborator_count
     FROM documents d
     JOIN users u ON u.id = d.owner_id
+    LEFT JOIN organizations o ON o.id = d.org_id
     LEFT JOIN document_permissions dp ON dp.document_id = d.id AND dp.user_id = ?
     WHERE ${where.join(' AND ')}
     ORDER BY ${orderBy}
@@ -132,12 +165,24 @@ documentRoutes.post('/', requireAuth, async (c) => {
   const parsed = await parseJsonBody(c, CreateDocumentRequestSchema);
   if ('response' in parsed) return parsed.response;
 
-  const { title, type, folderId, template } = parsed.data;
+  const { title, type, folderId, orgId, template, initialMarkdown, customTemplateId } = parsed.data;
+  const resolvedOrgId = orgId ?? null;
+
+  if (resolvedOrgId) {
+    const member = await getOrgMembership(c.env.DB, resolvedOrgId, user.id);
+    if (!member) {
+      return c.json({ error: 'Team not found or access denied' }, 403);
+    }
+  }
 
   if (folderId) {
-    const folder = await c.env.DB.prepare('SELECT id FROM folders WHERE id = ? AND owner_id = ?')
-      .bind(folderId, user.id)
-      .first<{ id: string }>();
+    const folder = resolvedOrgId
+      ? await c.env.DB.prepare('SELECT id FROM folders WHERE id = ? AND org_id = ?')
+          .bind(folderId, resolvedOrgId)
+          .first<{ id: string }>()
+      : await c.env.DB.prepare('SELECT id FROM folders WHERE id = ? AND owner_id = ? AND org_id IS NULL')
+          .bind(folderId, user.id)
+          .first<{ id: string }>();
     if (!folder) {
       return c.json({ error: 'Folder not found' }, 404);
     }
@@ -149,9 +194,9 @@ documentRoutes.post('/', requireAuth, async (c) => {
 
   await c.env.DB.batch([
     c.env.DB.prepare(
-      `INSERT INTO documents (id, title, type, owner_id, folder_id, is_starred, share_mode, share_token, deleted_at, created_at, updated_at, last_opened_at)
-       VALUES (?, ?, ?, ?, ?, 0, 'off', NULL, NULL, ?, ?, ?)`,
-    ).bind(docId, title, type, user.id, folderId ?? null, now, now, now),
+      `INSERT INTO documents (id, title, type, owner_id, org_id, folder_id, is_starred, share_mode, share_token, deleted_at, created_at, updated_at, last_opened_at)
+       VALUES (?, ?, ?, ?, ?, ?, 0, 'off', NULL, NULL, ?, ?, ?)`,
+    ).bind(docId, title, type, user.id, resolvedOrgId, folderId ?? null, now, now, now),
     c.env.DB.prepare(
       `INSERT INTO document_permissions (id, document_id, user_id, role, invited_by, created_at, updated_at)
        VALUES (?, ?, ?, 'owner', ?, ?, ?)`,
@@ -160,11 +205,49 @@ documentRoutes.post('/', requireAuth, async (c) => {
 
   // Seed initial CRDT document content inside CollabRoom Durable Object.
   try {
-    const ydoc = new Y.Doc();
-    seedYDocFromTemplate(ydoc, type, template ?? 'blank');
-    const state = Y.encodeStateAsUpdate(ydoc);
-    if (state.byteLength > 0) {
-      await seedRoomState(c.env, docId, state);
+    let seededFromCustom = false;
+    if (customTemplateId) {
+      const tpl = await c.env.DB.prepare(
+        'SELECT owner_id, org_id, type, yjs_state FROM custom_templates WHERE id = ? LIMIT 1',
+      )
+        .bind(customTemplateId)
+        .first<{
+          owner_id: string;
+          org_id: string | null;
+          type: string;
+          yjs_state: ArrayBuffer | Uint8Array | number[];
+        }>();
+
+      if (tpl && tpl.type === type) {
+        const canUse =
+          tpl.owner_id === user.id ||
+          (tpl.org_id ? Boolean(await getOrgMembership(c.env.DB, tpl.org_id, user.id)) : false);
+        if (canUse && tpl.yjs_state) {
+          const bytes =
+            tpl.yjs_state instanceof Uint8Array
+              ? tpl.yjs_state
+              : tpl.yjs_state instanceof ArrayBuffer
+                ? new Uint8Array(tpl.yjs_state)
+                : new Uint8Array(tpl.yjs_state);
+          if (bytes.byteLength > 0) {
+            await seedRoomState(c.env, docId, bytes);
+            seededFromCustom = true;
+          }
+        }
+      }
+    }
+
+    if (!seededFromCustom) {
+      const ydoc = new Y.Doc();
+      if (type === 'doc' && initialMarkdown && initialMarkdown.trim().length > 0) {
+        seedDocFromMarkdown(ydoc, initialMarkdown);
+      } else {
+        seedYDocFromTemplate(ydoc, type, template ?? 'blank');
+      }
+      const state = Y.encodeStateAsUpdate(ydoc);
+      if (state.byteLength > 0) {
+        await seedRoomState(c.env, docId, state);
+      }
     }
   } catch (err) {
     console.error('[documents:seed:error]', err);
@@ -206,6 +289,24 @@ documentRoutes.get('/:id', optionalAuth, async (c) => {
       return c.json({ error: 'Authentication required' }, 401);
     }
     return c.json({ error: 'Document not found or access denied' }, 404);
+  }
+
+  if (access.grantedByShareToken && access.document.share_password_hash) {
+    const cookieProof = getCookie(c, shareUnlockCookieName(access.document.id));
+    const expectedProof = await computeShareUnlockProof(
+      access.document.id,
+      access.document.share_password_hash,
+    );
+    if (!cookieProof || cookieProof !== expectedProof) {
+      return c.json(
+        {
+          error: 'This shared document is password-protected',
+          code: 'SHARE_PASSWORD_REQUIRED',
+          shareToken,
+        },
+        403,
+      );
+    }
   }
 
   // Update last_opened_at

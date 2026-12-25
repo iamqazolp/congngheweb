@@ -5,6 +5,7 @@ import { generateId } from '../lib/crypto';
 import {
   broadcastRoomEvent,
   mapChatMessage,
+  notifyMentionedUsers,
   resolveDocumentAccess,
   type ChatJoinedRow,
 } from '../lib/db';
@@ -92,6 +93,15 @@ chatRoutes.post('/:id/chat', requireAuth, async (c) => {
   await broadcastRoomEvent(c.env, documentId, {
     type: 'chat_message',
     message,
+  });
+
+  await notifyMentionedUsers(c.env.DB, {
+    text: parsed.data.content,
+    senderId: user.id,
+    senderName: user.displayName,
+    documentId,
+    documentTitle: access.document.title,
+    context: 'chat',
   });
 
   return c.json({ message }, 201);
