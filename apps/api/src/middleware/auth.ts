@@ -50,6 +50,7 @@ export function clearSessionCookie(c: Context<AppContextEnv>): void {
 interface SessionUserRow extends UserRow {
   session_id: string;
   session_expires_at: number;
+  session_last_seen_at: number | null;
 }
 
 export async function resolveSessionUser(
@@ -61,7 +62,7 @@ export async function resolveSessionUser(
 
   const row = await db
     .prepare(
-      `SELECT u.*, s.id AS session_id, s.expires_at AS session_expires_at
+      `SELECT u.*, s.id AS session_id, s.expires_at AS session_expires_at, s.last_seen_at AS session_last_seen_at
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ?`,
@@ -74,6 +75,15 @@ export async function resolveSessionUser(
   if (row.session_expires_at <= now) {
     await db.prepare('DELETE FROM sessions WHERE id = ?').bind(row.session_id).run();
     return null;
+  }
+
+  // Update last_seen_at at most once per minute to keep D1 writes minimal
+  const lastSeen = (row as SessionUserRow & { session_last_seen_at?: number | null }).session_last_seen_at ?? 0;
+  if (now - lastSeen > 60_000) {
+    db.prepare('UPDATE sessions SET last_seen_at = ? WHERE id = ?')
+      .bind(now, row.session_id)
+      .run()
+      .catch(() => {});
   }
 
   return {

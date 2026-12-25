@@ -28,6 +28,7 @@ userRoutes.get('/search', async (c) => {
         OR username LIKE ? ESCAPE '\\' COLLATE NOCASE
         OR display_name LIKE ? ESCAPE '\\' COLLATE NOCASE)
        AND id != ?
+       AND is_guest = 0
      ORDER BY display_name ASC
      LIMIT 15`,
   )

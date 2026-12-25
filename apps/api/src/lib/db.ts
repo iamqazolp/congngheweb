@@ -2,12 +2,19 @@ import * as Y from 'yjs';
 import {
   maxRole,
   type ActivityLog,
+  type AppNotification,
+  type AuthProvider,
   type ChatMessage,
+  type CustomTemplate,
+  type DocumentComment,
   type DocumentPermission,
   type DocumentRecord,
   type DocumentSnapshot,
   type DocumentType,
   type Folder,
+  type Organization,
+  type OrganizationMember,
+  type OrgRole,
   type Role,
   type RoomEvent,
   type ShareMode,
@@ -31,6 +38,10 @@ export interface UserRow {
   password_salt: string;
   avatar_color: string;
   bio: string;
+  email_verified?: number;
+  is_guest?: number;
+  auth_provider?: AuthProvider;
+  google_sub?: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -38,6 +49,7 @@ export interface UserRow {
 export interface FolderRow {
   id: string;
   owner_id: string;
+  org_id?: string | null;
   name: string;
   color: string;
   parent_id: string | null;
@@ -46,15 +58,48 @@ export interface FolderRow {
   updated_at: number;
 }
 
+export interface OrganizationRow {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  avatar_color: string;
+  owner_id: string;
+  my_role?: OrgRole;
+  member_count?: number;
+  document_count?: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface OrganizationMemberJoinedRow {
+  id: string;
+  org_id: string;
+  user_id: string;
+  role: OrgRole;
+  invited_by: string | null;
+  created_at: number;
+  updated_at: number;
+  user_username: string;
+  user_email: string;
+  user_display_name: string;
+  user_avatar_color: string;
+}
+
 export interface DocumentRow {
   id: string;
   title: string;
   type: DocumentType;
   owner_id: string;
+  org_id?: string | null;
+  org_name?: string | null;
   folder_id: string | null;
   is_starred: number;
   share_mode: ShareMode;
   share_token: string | null;
+  share_expires_at?: number | null;
+  share_password_hash?: string | null;
+  share_password_salt?: string | null;
   deleted_at: number | null;
   created_at: number;
   updated_at: number;
@@ -117,6 +162,46 @@ export interface ActivityJoinedRow {
   document_type: DocumentType | null;
 }
 
+export interface CommentJoinedRow {
+  id: string;
+  document_id: string;
+  user_id: string;
+  parent_id: string | null;
+  anchor_label: string | null;
+  anchor_ref: string | null;
+  content: string;
+  resolved_at: number | null;
+  resolved_by: string | null;
+  created_at: number;
+  updated_at: number;
+  user_username: string;
+  user_email: string;
+  user_display_name: string;
+  user_avatar_color: string;
+}
+
+export interface NotificationRow {
+  id: string;
+  user_id: string;
+  type: string;
+  title: string;
+  body: string;
+  link_url: string | null;
+  is_read: number;
+  created_at: number;
+}
+
+export interface CustomTemplateRow {
+  id: string;
+  owner_id: string;
+  org_id: string | null;
+  title: string;
+  description: string;
+  type: DocumentType;
+  created_at: number;
+  updated_at: number;
+}
+
 // ---------------------------------------------------------------------------
 // Mappers
 // ---------------------------------------------------------------------------
@@ -129,6 +214,9 @@ export function mapUserPublic(row: UserRow): UserPublic {
     displayName: row.display_name,
     avatarColor: row.avatar_color,
     bio: row.bio ?? '',
+    emailVerified: Boolean(row.email_verified),
+    isGuest: Boolean(row.is_guest),
+    authProvider: (row.auth_provider as AuthProvider | undefined) ?? 'local',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -154,12 +242,48 @@ export function mapFolder(row: FolderRow): Folder {
   return {
     id: row.id,
     ownerId: row.owner_id,
+    orgId: row.org_id ?? null,
     name: row.name,
     color: row.color,
     parentId: row.parent_id ?? null,
     ...(row.document_count !== undefined ? { documentCount: Number(row.document_count) } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+export function mapOrganization(row: OrganizationRow): Organization {
+  return {
+    id: row.id,
+    name: row.name,
+    slug: row.slug,
+    description: row.description ?? '',
+    avatarColor: row.avatar_color,
+    ownerId: row.owner_id,
+    ...(row.my_role ? { role: row.my_role } : {}),
+    ...(row.member_count !== undefined ? { memberCount: Number(row.member_count) } : {}),
+    ...(row.document_count !== undefined ? { documentCount: Number(row.document_count) } : {}),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapOrganizationMember(row: OrganizationMemberJoinedRow): OrganizationMember {
+  return {
+    id: row.id,
+    orgId: row.org_id,
+    userId: row.user_id,
+    role: row.role,
+    invitedBy: row.invited_by ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    user: {
+      id: row.user_id,
+      username: row.user_username,
+      email: row.user_email,
+      displayName: row.user_display_name,
+      avatarColor: row.user_avatar_color,
+    },
   };
 }
 
@@ -175,10 +299,14 @@ export function mapDocument(row: DocumentRow, options?: { role?: Role; includeSh
     title: row.title,
     type: row.type,
     ownerId: row.owner_id,
+    orgId: row.org_id ?? null,
+    orgName: row.org_name ?? null,
     folderId: row.folder_id ?? null,
     isStarred: Boolean(row.is_starred),
     shareMode: row.share_mode,
     shareToken: canSeeShareToken ? (row.share_token ?? null) : null,
+    shareExpiresAt: canSeeShareToken ? (row.share_expires_at ?? null) : null,
+    shareHasPassword: Boolean(row.share_password_hash),
     deletedAt: row.deleted_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -290,6 +418,115 @@ export function mapActivityLog(row: ActivityJoinedRow): ActivityLog {
   };
 }
 
+export function mapComment(row: CommentJoinedRow): DocumentComment {
+  return {
+    id: row.id,
+    documentId: row.document_id,
+    userId: row.user_id,
+    parentId: row.parent_id ?? null,
+    anchorLabel: row.anchor_label ?? null,
+    anchorRef: row.anchor_ref ?? null,
+    content: row.content,
+    resolvedAt: row.resolved_at ?? null,
+    resolvedBy: row.resolved_by ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    user: {
+      id: row.user_id,
+      username: row.user_username,
+      email: row.user_email,
+      displayName: row.user_display_name,
+      avatarColor: row.user_avatar_color,
+    },
+  };
+}
+
+export function mapNotification(row: NotificationRow): AppNotification {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    type: row.type,
+    title: row.title,
+    body: row.body ?? '',
+    linkUrl: row.link_url ?? null,
+    isRead: Boolean(row.is_read),
+    createdAt: row.created_at,
+  };
+}
+
+export function mapCustomTemplate(row: CustomTemplateRow): CustomTemplate {
+  return {
+    id: row.id,
+    ownerId: row.owner_id,
+    orgId: row.org_id ?? null,
+    title: row.title,
+    description: row.description ?? '',
+    type: row.type,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export async function createNotification(
+  db: D1Database,
+  params: {
+    userId: string;
+    type: string;
+    title: string;
+    body?: string;
+    linkUrl?: string | null;
+  },
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO notifications (id, user_id, type, title, body, link_url, is_read, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
+    )
+    .bind(
+      generateId(),
+      params.userId,
+      params.type,
+      params.title,
+      params.body ?? '',
+      params.linkUrl ?? null,
+      Date.now(),
+    )
+    .run();
+}
+
+export async function notifyMentionedUsers(
+  db: D1Database,
+  params: {
+    text: string;
+    senderId: string;
+    senderName: string;
+    documentId: string;
+    documentTitle: string;
+    context: 'chat' | 'comment';
+  },
+): Promise<void> {
+  const matches = Array.from(params.text.matchAll(/@([a-zA-Z0-9._-]{3,32})/g)).map((m) =>
+    m[1].toLowerCase(),
+  );
+  const uniqueUsernames = Array.from(new Set(matches)).slice(0, 8);
+  if (uniqueUsernames.length === 0) return;
+
+  for (const uname of uniqueUsernames) {
+    const target = await db
+      .prepare('SELECT id FROM users WHERE username = ? COLLATE NOCASE AND is_guest = 0 LIMIT 1')
+      .bind(uname)
+      .first<{ id: string }>();
+    if (!target || target.id === params.senderId) continue;
+    await createNotification(db, {
+      userId: target.id,
+      type: params.context === 'chat' ? 'mention.chat' : 'mention.comment',
+      title: `${params.senderName} mentioned you in "${params.documentTitle}"`,
+      body: params.text.slice(0, 140),
+      linkUrl: `/doc/${encodeURIComponent(params.documentId)}`,
+    });
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Shared DB Queries
 // ---------------------------------------------------------------------------
@@ -367,6 +604,18 @@ export async function logActivity(
   }
 }
 
+export async function getOrgMembership(
+  db: D1Database,
+  orgId: string,
+  userId: string,
+): Promise<{ role: OrgRole } | null> {
+  const row = await db
+    .prepare('SELECT role FROM organization_members WHERE org_id = ? AND user_id = ?')
+    .bind(orgId, userId)
+    .first<{ role: OrgRole }>();
+  return row ?? null;
+}
+
 export interface DocumentAccessResult {
   document: DocumentRow;
   role: Role;
@@ -383,6 +632,7 @@ export async function resolveDocumentAccess(
   const row = await db
     .prepare(
       `SELECT d.*,
+              o.name AS org_name,
               u.username AS owner_username,
               u.email AS owner_email,
               u.display_name AS owner_display_name,
@@ -390,6 +640,7 @@ export async function resolveDocumentAccess(
               (SELECT COUNT(*) FROM document_permissions dp WHERE dp.document_id = d.id) AS collaborator_count
        FROM documents d
        JOIN users u ON u.id = d.owner_id
+       LEFT JOIN organizations o ON o.id = d.org_id
        WHERE d.id = ?`,
     )
     .bind(documentId)
@@ -408,13 +659,25 @@ export async function resolveDocumentAccess(
         .bind(documentId, userId)
         .first<{ role: Role }>();
       permRole = perm?.role ?? null;
+
+      if (row.org_id) {
+        const orgMember = await getOrgMembership(db, row.org_id, userId);
+        if (orgMember) {
+          permRole = maxRole(permRole, 'editor');
+        }
+      }
     }
   }
 
   let shareRole: Role | null = null;
   const shareToken = options?.shareToken?.trim();
+  const shareExpired =
+    row.share_expires_at !== null &&
+    row.share_expires_at !== undefined &&
+    row.share_expires_at < Date.now();
   if (
     row.deleted_at === null &&
+    !shareExpired &&
     shareToken &&
     row.share_token &&
     shareToken === row.share_token &&
