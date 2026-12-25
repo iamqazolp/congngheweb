@@ -11,6 +11,7 @@ import {
   isOwner,
   MSG_ROOM_EVENT,
   roleRank,
+  seedDocFromMarkdown,
   seedYDocFromTemplate,
   unwrapWireFrame,
 } from './index';
@@ -72,5 +73,18 @@ describe('seedYDocFromTemplate', () => {
     seedYDocFromTemplate(wbY, 'whiteboard', 'architecture-flow');
     expect(wbY.getMap('elements').size).toBeGreaterThan(0);
     expect(wbY.getArray('order').length).toBe(wbY.getMap('elements').size);
+  });
+
+  it('seeds a document from Markdown headings, lists, quotes, and code blocks', () => {
+    const docY = new Y.Doc();
+    seedDocFromMarkdown(
+      docY,
+      '# Project Spec\n\nIntro paragraph.\n\n- Item A\n- Item B\n\n> Quoted line\n\n```\nconst x = 1;\n```',
+    );
+    const frag = docY.getXmlFragment('default');
+    expect(frag.length).toBeGreaterThanOrEqual(4);
+    expect(frag.toString()).toContain('Project Spec');
+    expect(frag.toString()).toContain('Item A');
+    expect(frag.toString()).toContain('const x = 1;');
   });
 });

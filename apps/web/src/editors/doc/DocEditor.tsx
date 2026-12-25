@@ -41,6 +41,7 @@ import {
   X,
 } from 'lucide-react';
 import { canEdit } from '@collabstudio/shared';
+import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import type { BaseEditorProps } from '../types';
 import {
@@ -56,6 +57,7 @@ import {
   buildStandaloneHtml,
   tipTapJsonToMarkdown,
 } from './export';
+import { downloadDocx } from './exportDocx';
 import './doc-editor.css';
 
 export type DocEditorProps = BaseEditorProps;
@@ -197,12 +199,31 @@ function DocEditorInner({ ydoc, provider, role, documentTitle, onExportRef }: Do
   const [imagePopoverOpen, setImagePopoverOpen] = useState(false);
   const [imageUrl, setImageUrl] = useState('');
   const [imageAlt, setImageAlt] = useState('');
+  const [uploadingImage, setUploadingImage] = useState(false);
 
   const headingMenuRef = useRef<HTMLDivElement>(null);
   const linkPopoverRef = useRef<HTMLDivElement>(null);
   const imagePopoverRef = useRef<HTMLDivElement>(null);
+  const imageFileInputRef = useRef<HTMLInputElement>(null);
   const documentTitleRef = useRef(documentTitle);
   documentTitleRef.current = documentTitle;
+
+  const uploadAndInsertImage = useCallback(async (targetEditor: Editor | null, file: File) => {
+    if (!targetEditor || !file.type.startsWith('image/')) return;
+    setUploadingImage(true);
+    try {
+      const uploaded = await api.uploadMedia(file);
+      targetEditor
+        .chain()
+        .focus()
+        .setImage({ src: uploaded.url, alt: file.name.replace(/\.[^.]+$/, '') })
+        .run();
+    } catch {
+      // Fallback: ignore if upload rejected
+    } finally {
+      setUploadingImage(false);
+    }
+  }, []);
 
   const cursorUser = useMemo(() => getCursorUser(provider), [provider]);
 
@@ -261,6 +282,58 @@ function DocEditorInner({ ydoc, provider, role, documentTitle, onExportRef }: Do
           class: 'doc-prose-surface',
           spellcheck: 'true',
         },
+        handleDrop: (view, event, _slice, moved) => {
+          if (moved || !editable) return false;
+          const files = Array.from(event.dataTransfer?.files ?? []).filter((f) =>
+            f.type.startsWith('image/'),
+          );
+          if (files.length === 0) return false;
+          event.preventDefault();
+          for (const file of files) {
+            void api
+              .uploadMedia(file)
+              .then((uploaded) => {
+                const { schema } = view.state;
+                const node = schema.nodes.image?.create({
+                  src: uploaded.url,
+                  alt: file.name.replace(/\.[^.]+$/, ''),
+                });
+                if (node) {
+                  const coords = view.posAtCoords({ left: event.clientX, top: event.clientY });
+                  const tr = view.state.tr.insert(
+                    coords ? coords.pos : view.state.selection.from,
+                    node,
+                  );
+                  view.dispatch(tr);
+                }
+              })
+              .catch(() => {});
+          }
+          return true;
+        },
+        handlePaste: (view, event) => {
+          if (!editable) return false;
+          const items = Array.from(event.clipboardData?.items ?? []);
+          const imageItem = items.find((item) => item.type.startsWith('image/'));
+          if (!imageItem) return false;
+          const file = imageItem.getAsFile();
+          if (!file) return false;
+          event.preventDefault();
+          void api
+            .uploadMedia(file)
+            .then((uploaded) => {
+              const { schema } = view.state;
+              const node = schema.nodes.image?.create({
+                src: uploaded.url,
+                alt: file.name || 'Pasted image',
+              });
+              if (node) {
+                view.dispatch(view.state.tr.replaceSelectionWith(node));
+              }
+            })
+            .catch(() => {});
+          return true;
+        },
       },
       onCreate: ({ editor: instance }) => {
         setOutline(extractOutline(instance));
@@ -315,6 +388,16 @@ function DocEditorInner({ ydoc, provider, role, documentTitle, onExportRef }: Do
       exportMarkdown: () => {
         if (!editor) return '';
         return tipTapJsonToMarkdown(editor.getJSON());
+      },
+      exportDocx: async () => {
+        if (!editor) return;
+        await downloadDocx(documentTitleRef.current, editor.getJSON());
+      },
+      getSelectedText: () => {
+        if (!editor) return '';
+        const { from, to } = editor.state.selection;
+        if (from === to) return '';
+        return editor.state.doc.textBetween(from, to, ' ').trim().slice(0, 140);
       },
     };
     return () => {
@@ -749,21 +832,47 @@ function DocEditorInner({ ydoc, provider, role, documentTitle, onExportRef }: Do
                   placeholder="Describe the image"
                   className="h-8 w-full rounded-[6px] border border-border bg-surface px-2.5 text-[13px] text-ink placeholder:text-ink-tertiary focus:border-brand focus:outline-none"
                 />
-                <div className="mt-2.5 flex items-center justify-end gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setImagePopoverOpen(false)}
-                    className="rounded-[6px] px-2.5 py-1 text-[12px] font-medium text-ink-secondary hover:bg-muted"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={applyImage}
-                    className="rounded-[6px] bg-brand px-2.5 py-1 text-[12px] font-medium text-white hover:bg-brand-hover"
-                  >
-                    Insert
-                  </button>
+                <div className="mt-2.5 flex items-center justify-between gap-2">
+                  <div>
+                    <input
+                      ref={imageFileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) {
+                          void uploadAndInsertImage(editor, file);
+                          setImagePopoverOpen(false);
+                        }
+                        e.target.value = '';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={uploadingImage}
+                      onClick={() => imageFileInputRef.current?.click()}
+                      className="rounded-[6px] border border-border px-2 py-1 text-[12px] font-medium text-ink-secondary hover:bg-muted hover:text-ink"
+                    >
+                      {uploadingImage ? 'Uploading…' : 'Upload file'}
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setImagePopoverOpen(false)}
+                      className="rounded-[6px] px-2.5 py-1 text-[12px] font-medium text-ink-secondary hover:bg-muted"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={applyImage}
+                      className="rounded-[6px] bg-brand px-2.5 py-1 text-[12px] font-medium text-white hover:bg-brand-hover"
+                    >
+                      Insert
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
