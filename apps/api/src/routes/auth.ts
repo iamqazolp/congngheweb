@@ -168,7 +168,7 @@ export const authRoutes = new Hono<AppContextEnv>();
 
 authRoutes.get('/providers', (c) => {
   return c.json({
-    googleEnabled: false,
+    googleEnabled: isGoogleOAuthConfigured(c.env),
     mailConfigured: isMailConfigured(c.env),
   });
 });
@@ -578,6 +578,180 @@ authRoutes.post('/upgrade-guest', requireAuth, async (c) => {
     verificationRequired: true,
     ...(devVerification ? { devVerification } : {}),
   });
+});
+
+// ---------------------------------------------------------------------------
+// Google OAuth 2.0 ("Continue with Google")
+// ---------------------------------------------------------------------------
+
+authRoutes.get('/google', (c) => {
+  if (!isGoogleOAuthConfigured(c.env)) {
+    return c.json(
+      {
+        error: 'Google OAuth is not configured on this server. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.',
+        code: 'GOOGLE_OAUTH_NOT_CONFIGURED',
+      },
+      503,
+    );
+  }
+
+  const rawRedirect = c.req.query('redirect') ?? '/';
+  const safeRedirect = rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') ? rawRedirect : '/';
+  const nonce = generateSessionToken();
+  const statePayload = JSON.stringify({ nonce, redirect: safeRedirect });
+  const isHttps = c.req.url.startsWith('https://');
+
+  setCookie(c, OAUTH_STATE_COOKIE, statePayload, {
+    httpOnly: true,
+    path: '/',
+    sameSite: 'Lax',
+    secure: isHttps,
+    maxAge: 10 * 60,
+  });
+
+  const appBase = resolveAppBaseUrl(c.env, c.req.url);
+  const callbackUrl = `${appBase}/api/auth/google/callback`;
+
+  const googleUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  googleUrl.searchParams.set('client_id', c.env.GOOGLE_CLIENT_ID!.trim());
+  googleUrl.searchParams.set('redirect_uri', callbackUrl);
+  googleUrl.searchParams.set('response_type', 'code');
+  googleUrl.searchParams.set('scope', 'openid email profile');
+  googleUrl.searchParams.set('access_type', 'online');
+  googleUrl.searchParams.set('prompt', 'select_account');
+  googleUrl.searchParams.set('state', nonce);
+
+  return c.redirect(googleUrl.toString());
+});
+
+authRoutes.get('/google/callback', async (c) => {
+  const appBase = resolveAppBaseUrl(c.env, c.req.url);
+  const failRedirect = (reason: string) =>
+    c.redirect(`${appBase}/auth?oauthError=${encodeURIComponent(reason)}`);
+
+  if (!isGoogleOAuthConfigured(c.env)) {
+    return failRedirect('Google sign-in is not configured.');
+  }
+
+  const code = c.req.query('code');
+  const state = c.req.query('state');
+  const oauthError = c.req.query('error');
+  if (oauthError || !code || !state) {
+    return failRedirect(oauthError || 'Google sign-in was cancelled.');
+  }
+
+  const rawStateCookie = getCookie(c, OAUTH_STATE_COOKIE);
+  deleteCookie(c, OAUTH_STATE_COOKIE, { path: '/' });
+  if (!rawStateCookie) {
+    return failRedirect('Sign-in session expired. Please try again.');
+  }
+
+  let savedState: { nonce?: string; redirect?: string } = {};
+  try {
+    savedState = JSON.parse(rawStateCookie);
+  } catch {
+    return failRedirect('Invalid OAuth state.');
+  }
+  if (!savedState.nonce || savedState.nonce !== state) {
+    return failRedirect('OAuth state mismatch. Please try again.');
+  }
+
+  const callbackUrl = `${appBase}/api/auth/google/callback`;
+  const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      code,
+      client_id: c.env.GOOGLE_CLIENT_ID!.trim(),
+      client_secret: c.env.GOOGLE_CLIENT_SECRET!.trim(),
+      redirect_uri: callbackUrl,
+      grant_type: 'authorization_code',
+    }),
+  });
+
+  if (!tokenRes.ok) {
+    return failRedirect('Could not verify Google authorization code.');
+  }
+
+  const tokenData = (await tokenRes.json()) as { access_token?: string };
+  if (!tokenData.access_token) {
+    return failRedirect('Missing Google access token.');
+  }
+
+  const userInfoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+    headers: { Authorization: `Bearer ${tokenData.access_token}` },
+  });
+  if (!userInfoRes.ok) {
+    return failRedirect('Could not fetch Google profile.');
+  }
+
+  const profile = (await userInfoRes.json()) as {
+    sub?: string;
+    email?: string;
+    email_verified?: boolean;
+    name?: string;
+  };
+  if (!profile.sub || !profile.email) {
+    return failRedirect('Google account did not provide an email address.');
+  }
+
+  const normalizedEmail = profile.email.toLowerCase();
+  const now = Date.now();
+
+  let userRow = await c.env.DB.prepare(
+    'SELECT * FROM users WHERE google_sub = ? OR email = ? COLLATE NOCASE LIMIT 1',
+  )
+    .bind(profile.sub, normalizedEmail)
+    .first<UserRow>();
+
+  if (userRow) {
+    await c.env.DB.prepare(
+      `UPDATE users
+       SET google_sub = COALESCE(google_sub, ?),
+           email_verified = 1,
+           is_guest = 0,
+           updated_at = ?
+       WHERE id = ?`,
+    )
+      .bind(profile.sub, now, userRow.id)
+      .run();
+  } else {
+    const userId = generateId();
+    const displayName = (profile.name || normalizedEmail.split('@')[0] || 'Google User').slice(0, 64);
+    const baseUsername = sanitizeUsernameFromEmail(normalizedEmail, profile.name);
+    const username = await allocateUniqueUsername(c.env.DB, baseUsername);
+    const chosenColor = pickAvatarColor(normalizedEmail);
+    const { hash, salt } = await hashPassword(generateSessionToken());
+
+    await c.env.DB.prepare(
+      `INSERT INTO users (id, email, username, display_name, password_hash, password_salt, avatar_color, bio, email_verified, is_guest, auth_provider, google_sub, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, '', 1, 0, 'google', ?, ?, ?)`,
+    )
+      .bind(userId, normalizedEmail, username, displayName, hash, salt, chosenColor, profile.sub, now, now)
+      .run();
+
+    await logActivity(c.env.DB, {
+      userId,
+      action: 'user.registered_google',
+      metadata: { email: normalizedEmail },
+    });
+
+    userRow = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(userId).first<UserRow>();
+  }
+
+  if (!userRow) {
+    return failRedirect('Failed to load Google user account.');
+  }
+
+  const { token } = await createSessionForUser(c.env.DB, userRow.id, c.req.header('User-Agent') ?? '');
+  setSessionCookie(c, token);
+
+  const safeRedirect =
+    savedState.redirect && savedState.redirect.startsWith('/') && !savedState.redirect.startsWith('//')
+      ? savedState.redirect
+      : '/';
+  const separator = safeRedirect.includes('?') ? '&' : '?';
+  return c.redirect(`${appBase}${safeRedirect}${separator}oauth=1`);
 });
 
 authRoutes.post('/login', async (c) => {

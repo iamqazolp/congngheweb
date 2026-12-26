@@ -680,6 +680,16 @@ export function AuthPage({ defaultMode = 'login' }: { defaultMode?: 'login' | 'r
               </div>
 
               <div className="flex flex-col gap-2.5">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  className="w-full"
+                  onClick={handleGoogleContinue}
+                >
+                  <GoogleMark />
+                  <span>Continue with Google</span>
+                </Button>
 
                 <Button
                   type="button"
