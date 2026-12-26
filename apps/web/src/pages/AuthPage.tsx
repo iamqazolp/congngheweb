@@ -3,6 +3,7 @@ import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   CheckCircle2,
+  ExternalLink,
   FileText,
   KeyRound,
   Layers,
@@ -453,7 +454,7 @@ export function AuthPage({ defaultMode = 'login' }: { defaultMode?: 'login' | 'r
                 Back to sign in
               </button>
 
-              <div className="mb-6">
+              <div className="mb-5">
                 <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-brand-soft text-brand">
                   <MailCheck className="h-5 w-5" strokeWidth={1.75} />
                 </div>
@@ -461,10 +462,29 @@ export function AuthPage({ defaultMode = 'login' }: { defaultMode?: 'login' | 'r
                   Verify your email
                 </h2>
                 <p className="mt-1.5 text-[14px] text-ink-secondary">
-                  We sent a 6-digit verification code to{' '}
-                  <span className="font-medium text-ink">{verifyEmailAddr || 'your email'}</span>.
-                  Enter it below to activate your account and sign in.
+                  Please open your email inbox for{' '}
+                  <span className="font-medium text-ink">{verifyEmailAddr || 'your account'}</span>{' '}
+                  to confirm your registration.
                 </p>
+              </div>
+
+              <div className="mb-5 rounded-md border border-border bg-canvas px-3.5 py-3 text-[13px] text-ink-secondary">
+                <p className="font-medium text-ink">Check your email to get the 6-digit code</p>
+                <p className="mt-1 leading-relaxed">
+                  Enter the 6-digit code from the email below, or click the verification link
+                  inside the message. If you don&apos;t see it, check your Spam or Junk folder.
+                </p>
+                {verifyEmailAddr.toLowerCase().endsWith('@gmail.com') && (
+                  <a
+                    href="https://mail.google.com"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-2 inline-flex items-center gap-1 font-medium text-brand hover:underline"
+                  >
+                    <span>Open Gmail</span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                )}
               </div>
 
               {devVerification && (

@@ -1,6 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+<<<<<<< HEAD
 import { CheckCircle2, Layers, Loader2, MailCheck, AlertCircle } from 'lucide-react';
+=======
+import { CheckCircle2, ExternalLink, Layers, Loader2, AlertCircle } from 'lucide-react';
+>>>>>>> 782d8ba (feat(auth-ui): add clear check-your-inbox notice and Open Gmail shortcut on verification screen)
 import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -122,7 +126,7 @@ export function VerifyEmailPage() {
           </div>
         ) : (
           <>
-            <div className="mb-6">
+            <div className="mb-5">
               <div className="mb-3 inline-flex items-center gap-2 text-brand">
                 <MailCheck className="h-5 w-5" strokeWidth={1.75} />
                 <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.04em]">
@@ -133,8 +137,27 @@ export function VerifyEmailPage() {
                 Confirm your email
               </h1>
               <p className="mt-1.5 text-[14px] text-ink-secondary">
-                Enter the 6-digit code sent to your inbox to verify your account.
+                Please open your email inbox{email ? ` (${email})` : ''} to confirm your account.
               </p>
+            </div>
+
+            <div className="mb-5 rounded-md border border-border bg-canvas px-3.5 py-3 text-[13px] text-ink-secondary">
+              <p className="font-medium text-ink">Check your email to get the 6-digit code</p>
+              <p className="mt-1 leading-relaxed">
+                Enter the 6-digit code from the email below, or click the confirmation link inside
+                the message. Check your Spam or Junk folder if it hasn&apos;t arrived yet.
+              </p>
+              {email.toLowerCase().endsWith('@gmail.com') && (
+                <a
+                  href="https://mail.google.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-2 inline-flex items-center gap-1 font-medium text-brand hover:underline"
+                >
+                  <span>Open Gmail</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
             </div>
 
             {devVerification && (
