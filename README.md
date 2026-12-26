@@ -8,32 +8,40 @@ Built with React 19, Vite, Tailwind CSS v4, TipTap, Yjs CRDT + IndexedDB, Hono o
 
 ## Features
 
-- **User Management & Granular RBAC**
-  - Email/username registration & sign-in, session persistence (Bearer token + HttpOnly cookie), PBKDF2 password hashing
-  - Profile management (display name, bio, avatar color), password change, workspace stats, and activity log (`/account`)
-  - Role-based access control: **Owner**, **Editor**, **Commenter**, and **Viewer** enforced on REST API routes, WebSocket upgrades, and live Yjs update frames
-  - Live user search invitations, live `role_changed` enforcement without page reload, and regenerable public share links (`/share/:token`) for link-view or link-edit access
-- **Workspace & Folder Organization**
-  - Scoped views: All Files, My Files, Shared with me, Recent, Starred, and Trash
-  - Folders with custom colors (deleting a folder preserves documents and moves them to root)
-  - Search, file-type filter chips (`Doc`, `PPTX`, `Whiteboard`), list/grid toggle, rename, duplicate, move, soft delete & restore
+- **Authentication, Teams & Granular RBAC**
+  - Gmail/email registration with 6-digit OTP & link verification (Resend API when `RESEND_API_KEY` is configured, local dev preview fallback otherwise)
+  - Optional **Google OAuth 2.0** ("Continue with Google" via `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`)
+  - **Forgot & Reset Password** with 6-digit OTP verification and automatic session revocation
+  - **Guest / No-Account Mode** backed by D1 with 1-click in-place upgrade to a full account preserving all files and folders
+  - **Teams / Organizations** (`/api/orgs`): create teams, switch between Personal & Team workspaces, manage members (`owner`, `admin`, `member`), and share team folders/documents
+  - **Active Sessions Management** (`/account`): inspect signed-in devices, revoke individual sessions, or sign out all other devices
+  - Role-based access control (**Owner**, **Editor**, **Commenter**, **Viewer**) enforced across REST API, WebSocket upgrades, and live Yjs update frames
+  - **Advanced Share Links** (`/share/:token`): link-view/link-edit modes, link regeneration, configurable expiration (`24h`, `7d`, `30d`, `never`), and optional password protection with unlock UI
+- **Workspace, Productivity & Multi-Language**
+  - Scoped views: All Files, My Files, Shared with me, Recent, Starred, and Trash; custom-colored folders
+  - **Command Palette (`Cmd/Ctrl + K`)** and **Keyboard Shortcuts Cheat Sheet (`?`)**
+  - **In-App Notifications** (Notification Bell + Inbox) triggered on document invites, role changes, team invites, comment replies, and `@username` mentions in chat/comments
+  - **Custom Personal & Team Templates**: save any document/deck/board as a reusable template and start new files from it
+  - **File Import (`.md` / `.txt` → Doc)** and **EN / VI language toggle** persisted in `localStorage`
 - **Collaborative Document Editor (`doc`)**
   - TipTap rich prose with headings, formatting, task lists, tables, alignment, highlight, and document outline
+  - Image drag-and-drop, clipboard paste, and file upload via Cloudflare R2 (`/api/media/upload`, automatic inline fallback when R2 is unbound)
   - Live remote cursors & collaborator presence stack
-  - Clean exports: Markdown (`.md`), HTML (`.html`), and Print/Save PDF
+  - Clean exports: **Word (`.docx`)**, Markdown (`.md`), HTML (`.html`), and Print/Save PDF
 - **Collaborative Presentation Editor (`pptx`)**
   - Slide filmstrip with layout presets, reorder/duplicate/delete, and live per-slide collaborator presence badges
   - 16:9 editing stage with text boxes, shapes, bullet/numbered lists, images, remote cursors, and drag/resize controls
   - Slide Design & Element Inspector (Studio Themes, background swatches, typography, position/size, arrange)
   - Live-synced Speaker Notes drawer, fullscreen Present mode (`ArrowLeft`/`ArrowRight`/`Escape`), JSON backup/import, and native PowerPoint export (`.pptx`)
 - **Collaborative Infinite Whiteboard (`whiteboard`)**
-  - Infinite dot-grid canvas with pan/zoom, Fit to Content, Select/Hand/Pen/Rectangle/Ellipse/Diamond/Arrow/Line/Sticky Note/Text tools
+  - Infinite dot-grid canvas with pan/zoom, Fit to Content, Select/Hand/Pen/**Eraser (`E`)**/Rectangle/Ellipse/Diamond/Arrow/Line/Sticky Note/Text tools
+  - HTML overlay inline text editing for Textbox, Sticky Notes, and Shape labels + drag-and-drop / paste image elements
   - Live collaborator cursors, element property popover (fill, stroke, opacity, z-order, duplicate, delete), and undo/redo
   - Crisp vector (`.svg`) and raster (`.png`) exports
-- **Offline-First CRDT Sync**
+- **Offline-First CRDT Sync, Inline Comments, Chat & Version History**
   - Local `y-indexeddb` persistence keeps every edit intact when disconnected and merges automatically on reconnect via Yjs CRDT protocol
-- **Room Chat & Version History**
-  - Persistent per-document Room Chat with live WebSocket broadcast, read-only enforcement for viewers, and unread count badge
+  - **Inline Comments Drawer** with quoted anchors, threaded replies, resolve/reopen, and real-time room broadcast
+  - Persistent per-document Room Chat with live WebSocket broadcast, `@username` mentions, and unread count badge
   - Named Version History snapshots with live restore that reverts all connected clients and persists cleanly to both Durable Object SQLite and client IndexedDB
 
 ---
@@ -125,20 +133,19 @@ impeccable detect --viewport 390x844 http://127.0.0.1:5173/auth
 
 ## Cloudflare Free Tier ($0) Deployment Guide
 
-CollabStudio is designed so the entire stack runs within Cloudflare's free quotas:
-- **Cloudflare Workers**: REST API & WebSocket entry point (`collabstudio-api`)
+CollabStudio is designed so the entire stack runs within Cloudflare's free quotas on a **single Worker** (no custom domain required — works out of the box on `https://collabstudio-api.<your-subdomain>.workers.dev`):
+- **Cloudflare Workers + Static Assets**: Serves the React SPA (`apps/web/dist`), REST API (`/api/*`), and WebSocket upgrades (`/ws/*`) on the same origin
 - **Cloudflare D1**: Relational metadata (users, sessions, folders, documents, permissions, chat, snapshots, activity logs)
 - **Durable Objects (SQLite-backed)**: `CollabRoom` real-time Yjs rooms (uses `new_sqlite_classes`, eligible on the Free plan)
-- **Cloudflare Pages**: Static React SPA (`apps/web/dist`)
 
 ### 1. Authenticate with Cloudflare
 ```bash
-bunx wrangler login
+bun run cf:login
 ```
 
 ### 2. Create the Production D1 Database
 ```bash
-bunx wrangler d1 create collabstudio-db
+bun run cf:d1:create
 ```
 Copy the printed `database_id` UUID from the command output.
 
@@ -154,31 +161,17 @@ migrations_dir = "migrations"
 
 ### 4. Apply Remote D1 Migrations
 ```bash
-cd apps/api
-bunx wrangler d1 migrations apply collabstudio-db --remote
+bun run db:migrate:remote
 ```
 
-### 5. Deploy the API & Durable Object Worker
+### 5. Build & Deploy Everything (Frontend + API + Durable Object)
 ```bash
-cd apps/api
-bunx wrangler deploy
+bun run deploy
 ```
-This publishes `collabstudio-api` along with the `v1` SQLite Durable Object migration for `CollabRoom`.
+This builds `apps/web/dist` and deploys `collabstudio-api` with Workers Static Assets (`not_found_handling = "single-page-application"`, `run_worker_first = ["/api/*", "/ws/*"]`) and the `v1` SQLite Durable Object migration for `CollabRoom`.
 
-### 6. Build & Deploy the Frontend to Cloudflare Pages
-```bash
-cd apps/web
-bun run build
-bunx wrangler pages deploy dist --project-name collabstudio
-```
+All static assets, REST requests, HttpOnly auth cookies, and collaborative WebSockets share a single HTTPS origin with zero CORS configuration required. You can optionally attach a custom domain under **Workers & Pages → `collabstudio-api` → Settings → Domains & Routes**.
 
-### 7. Route `/api/*` and `/ws/*` to the Worker (Same Origin)
-Because the web app uses relative URLs (`/api/...` and `/ws/rooms/...`), connect your custom domain (recommended on Cloudflare) or add Worker Routes in the Cloudflare Dashboard:
-1. Attach your domain (e.g. `app.yourdomain.com`) to the `collabstudio` Pages project.
-2. Under **Workers & Pages → `collabstudio-api` → Settings → Domains & Routes**, add routes:
-   - `app.yourdomain.com/api/*` → `collabstudio-api`
-   - `app.yourdomain.com/ws/*` → `collabstudio-api`
+> **Optional production secrets & R2:** Configure `RESEND_API_KEY` + `MAIL_FROM` for real OTP emails, `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` for Google OAuth, and uncomment the `[[r2_buckets]]` (`MEDIA`) binding in `apps/api/wrangler.toml` for multi-megabyte image uploads (falls back to inline data URLs automatically when unset).
 
-All REST requests, HttpOnly auth cookies, and collaborative WebSockets now share a single HTTPS origin with zero CORS configuration required.
-
-> **Free-tier tip:** To avoid storing large binaries in D1, uploaded images on slides/documents are kept inline in Yjs state with validation; consider Cloudflare R2 if you later want multi-megabyte media libraries.
+**Status:** v2 complete — all core & collaboration features verified end-to-end.
