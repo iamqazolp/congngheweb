@@ -6,8 +6,10 @@ import {
   FileText,
   KeyRound,
   Layers,
+  MailCheck,
   PenTool,
   Presentation,
+  RefreshCw,
   UserRound,
 } from 'lucide-react';
 import {
@@ -16,14 +18,14 @@ import {
   RegisterRequestSchema,
   type DevEmailCodeHint,
 } from '@collabstudio/shared';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { useToast } from '@/components/ui/Toast';
 import { cn } from '@/lib/utils';
 
-type AuthMode = 'login' | 'register' | 'forgot' | 'reset';
+type AuthMode = 'login' | 'register' | 'verify' | 'forgot' | 'reset';
 
 function sanitizeRedirect(raw: string | null): string {
   if (!raw) return '/';
@@ -76,7 +78,16 @@ function GoogleMark() {
 }
 
 export function AuthPage({ defaultMode = 'login' }: { defaultMode?: 'login' | 'register' }) {
-  const { user, loading, login, register, continueAsGuest } = useAuth();
+  const {
+    user,
+    loading,
+    login,
+    register,
+    verifyEmail,
+    resendVerification,
+    continueAsGuest,
+    devVerification,
+  } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -106,6 +117,12 @@ export function AuthPage({ defaultMode = 'login' }: { defaultMode?: 'login' | 'r
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [registerPassword, setRegisterPassword] = useState('');
+
+  // Email verification step fields
+  const [verifyEmailAddr, setVerifyEmailAddr] = useState('');
+  const [verifyCode, setVerifyCode] = useState('');
+  const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
+  const [resendingCode, setResendingCode] = useState(false);
 
   // Forgot / Reset password fields
   const [forgotEmail, setForgotEmail] = useState('');
@@ -144,6 +161,9 @@ export function AuthPage({ defaultMode = 'login' }: { defaultMode?: 'login' | 'r
     setFieldErrors({});
     setFormError(null);
     setGoogleHint(null);
+    if (next !== 'verify') {
+      setVerifyNotice(null);
+    }
     if (next !== 'reset') {
       setResetDone(false);
     }
@@ -174,6 +194,19 @@ export function AuthPage({ defaultMode = 'login' }: { defaultMode?: 'login' | 'r
       toast({ tone: 'success', title: 'Signed in' });
       navigate(redirectTo, { replace: true });
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'EMAIL_NOT_VERIFIED') {
+        const details = err.details as { email?: string } | undefined;
+        const targetEmail =
+          details?.email ?? (emailOrUsername.includes('@') ? emailOrUsername.trim() : '');
+        setVerifyEmailAddr(targetEmail);
+        setVerifyCode('');
+        setVerifyNotice(
+          'Your email is not verified yet. Enter the 6-digit code from your inbox or request a new code.',
+        );
+        setFormError(null);
+        setMode('verify');
+        return;
+      }
       setFormError(err instanceof Error ? err.message : 'Invalid credentials.');
     } finally {
       setSubmitting(false);
@@ -203,17 +236,75 @@ export function AuthPage({ defaultMode = 'login' }: { defaultMode?: 'login' | 'r
 
     setSubmitting(true);
     try {
-      await register(parsed.data);
-      toast({
-        tone: 'success',
-        title: 'Account created',
-        description: 'Check the top banner to verify your email address.',
-      });
+      const res = await register(parsed.data);
+      if (res.verificationRequired) {
+        setVerifyEmailAddr(res.email ?? parsed.data.email.trim());
+        setVerifyCode('');
+        setVerifyNotice(null);
+        setMode('verify');
+        toast({
+          tone: 'info',
+          title: 'Verification code sent',
+          description: 'Enter the 6-digit code sent to your email to finish creating your account.',
+        });
+        return;
+      }
+      toast({ tone: 'success', title: 'Account created' });
       navigate(redirectTo, { replace: true });
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Could not create account.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleVerifySubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setFieldErrors({});
+    setFormError(null);
+
+    const cleaned = verifyCode.replace(/\s+/g, '');
+    if (!/^\d{6}$/.test(cleaned)) {
+      setFieldErrors({ verifyCode: 'Enter the 6-digit verification code' });
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await verifyEmail({
+        email: verifyEmailAddr.trim() || undefined,
+        code: cleaned,
+      });
+      toast({ tone: 'success', title: 'Email verified' });
+      navigate(redirectTo, { replace: true });
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Invalid verification code.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResendVerifyCode = async () => {
+    if (!verifyEmailAddr.trim()) {
+      setFormError('Enter your email address first.');
+      return;
+    }
+    setResendingCode(true);
+    setFormError(null);
+    try {
+      const res = await resendVerification(verifyEmailAddr.trim());
+      if (res.alreadyVerified) {
+        toast({ tone: 'success', title: 'Email is already verified. Sign in to continue.' });
+        setEmailOrUsername(verifyEmailAddr.trim());
+        switchMode('login');
+      } else {
+        setVerifyNotice('A fresh 6-digit code was sent to your inbox.');
+        toast({ tone: 'info', title: 'New verification code sent' });
+      }
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Could not resend code.');
+    } finally {
+      setResendingCode(false);
     }
   };
 
@@ -351,7 +442,115 @@ export function AuthPage({ defaultMode = 'login' }: { defaultMode?: 'login' | 'r
       {/* Right form panel */}
       <main className="flex items-center justify-center px-6 py-12 sm:px-10 lg:col-span-6 lg:px-14">
         <div className="w-full max-w-md rounded-lg border border-border bg-surface p-6 shadow-sm sm:p-8">
-          {mode === 'forgot' || mode === 'reset' ? (
+          {mode === 'verify' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => switchMode('login')}
+                className="mb-4 inline-flex cursor-pointer items-center gap-1.5 text-[13px] font-medium text-ink-secondary hover:text-ink"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Back to sign in
+              </button>
+
+              <div className="mb-6">
+                <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-brand-soft text-brand">
+                  <MailCheck className="h-5 w-5" strokeWidth={1.75} />
+                </div>
+                <h2 className="font-display text-[22px] font-semibold tracking-[-0.015em] text-ink">
+                  Verify your email
+                </h2>
+                <p className="mt-1.5 text-[14px] text-ink-secondary">
+                  We sent a 6-digit verification code to{' '}
+                  <span className="font-medium text-ink">{verifyEmailAddr || 'your email'}</span>.
+                  Enter it below to activate your account and sign in.
+                </p>
+              </div>
+
+              {devVerification && (
+                <div className="mb-5 rounded-md border border-border bg-canvas px-3.5 py-3 text-[13px] text-ink">
+                  <p className="font-medium text-ink-secondary">Your 6-digit verification code</p>
+                  <p
+                    data-testid="dev-verification-code"
+                    className="mt-1 font-mono text-[16px] font-semibold tracking-wider text-ink tabular-nums"
+                  >
+                    {devVerification.code}
+                  </p>
+                </div>
+              )}
+
+              {verifyNotice && (
+                <div
+                  role="status"
+                  className="mb-4 rounded-sm bg-brand-soft px-3.5 py-2.5 text-[13px] text-brand"
+                >
+                  {verifyNotice}
+                </div>
+              )}
+
+              {formError && (
+                <div
+                  role="alert"
+                  className="mb-4 rounded-sm bg-danger-soft px-3.5 py-2.5 text-[13px] font-medium text-danger"
+                >
+                  {formError}
+                </div>
+              )}
+
+              <form onSubmit={handleVerifySubmit} className="flex flex-col gap-4" noValidate>
+                {!verifyEmailAddr && (
+                  <Input
+                    label="Email address"
+                    type="email"
+                    placeholder="you@gmail.com"
+                    value={verifyEmailAddr}
+                    onChange={(e) => setVerifyEmailAddr(e.target.value)}
+                  />
+                )}
+                <Input
+                  label="6-digit verification code"
+                  data-testid="verify-code-input"
+                  placeholder="000000"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  value={verifyCode}
+                  onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  error={fieldErrors.verifyCode}
+                  className="text-center font-mono text-[20px] font-semibold tracking-[0.28em] tabular-nums"
+                  autoFocus
+                />
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="lg"
+                  loading={submitting}
+                  className="mt-1 w-full"
+                >
+                  Verify &amp; sign in
+                </Button>
+              </form>
+
+              <div className="mt-5 flex items-center justify-between border-t border-border pt-4 text-[13px]">
+                <button
+                  type="button"
+                  onClick={() => void handleResendVerifyCode()}
+                  disabled={resendingCode}
+                  className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-brand hover:underline disabled:opacity-50"
+                >
+                  <RefreshCw className={cn('h-3.5 w-3.5', resendingCode && 'animate-spin')} />
+                  <span>{resendingCode ? 'Sending…' : 'Resend code'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchMode('register')}
+                  className="cursor-pointer text-ink-secondary hover:text-ink"
+                >
+                  Use another email
+                </button>
+              </div>
+            </>
+          ) : mode === 'forgot' || mode === 'reset' ? (
             <>
               <button
                 type="button"

@@ -94,6 +94,11 @@ def register_via_ui(page: Page, email: str, username: str, display_name: str, pa
     page.get_by_label("Email").fill(email)
     page.get_by_label("Password", exact=True).fill(password)
     page.get_by_role("button", name="Create account").click()
+    # Mandatory email verification step before accessing workspace
+    expect(page.get_by_role("heading", name="Verify your email")).to_be_visible(timeout=10000)
+    code = page.get_by_test_id("dev-verification-code").inner_text().strip()
+    page.get_by_test_id("verify-code-input").fill(code)
+    page.get_by_role("button", name="Verify & sign in").click()
     expect(page).to_have_url(re.compile(r"/$"), timeout=10000)
     expect(page.get_by_role("heading", name="All Files")).to_be_visible(timeout=10000)
 

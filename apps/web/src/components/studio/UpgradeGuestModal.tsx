@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { UpgradeGuestRequestSchema } from '@collabstudio/shared';
 import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/Button';
@@ -15,6 +16,7 @@ export interface UpgradeGuestModalProps {
 export function UpgradeGuestModal({ open, onClose, onUpgraded }: UpgradeGuestModalProps) {
   const { user, upgradeGuest } = useAuth();
   const { toast } = useToast();
+  const navigate = useNavigate();
 
   const [displayName, setDisplayName] = useState(
     user?.displayName && !user.displayName.startsWith('Guest #') ? user.displayName : '',
@@ -49,14 +51,20 @@ export function UpgradeGuestModal({ open, onClose, onUpgraded }: UpgradeGuestMod
 
     setSubmitting(true);
     try {
-      await upgradeGuest(parsed.data);
+      const res = await upgradeGuest(parsed.data);
       toast({
-        tone: 'success',
-        title: 'Account saved',
-        description: 'All your guest files were kept. Verify your email to complete setup.',
+        tone: 'info',
+        title: 'Verification code sent',
+        description: 'Enter the 6-digit code sent to your email to finish saving your account.',
       });
       onClose();
-      onUpgraded?.();
+      if (res.verificationRequired) {
+        navigate(`/verify-email?email=${encodeURIComponent(res.email ?? parsed.data.email.trim())}`, {
+          replace: true,
+        });
+      } else {
+        onUpgraded?.();
+      }
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Could not upgrade account.');
     } finally {

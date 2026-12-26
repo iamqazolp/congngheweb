@@ -206,15 +206,11 @@ authRoutes.post('/register', async (c) => {
     .bind(userId, normalizedEmail, username, displayName, hash, salt, chosenColor, now, now)
     .run();
 
-  const { token } = await createSessionForUser(c.env.DB, userId, c.req.header('User-Agent') ?? '');
-
   await logActivity(c.env.DB, {
     userId,
     action: 'user.registered',
     metadata: { username, email: normalizedEmail },
   });
-
-  setSessionCookie(c, token);
 
   const userRow = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(userId).first<UserRow>();
   if (!userRow) {
@@ -231,10 +227,10 @@ authRoutes.post('/register', async (c) => {
 
   return c.json(
     {
-      token,
       user: mapUserPublic(userRow),
       stats,
       verificationRequired: true,
+      message: 'We sent a 6-digit verification code to your email. Verify your email to sign in.',
       ...(devVerification ? { devVerification } : {}),
     },
     201,
@@ -312,8 +308,15 @@ authRoutes.post('/verify-email', optionalAuth, async (c) => {
     return c.json({ error: 'User not found' }, 404);
   }
 
+  const { token: sessionToken } = await createSessionForUser(
+    c.env.DB,
+    updated.id,
+    c.req.header('User-Agent') ?? '',
+  );
+  setSessionCookie(c, sessionToken);
+
   const stats = await getUserStats(c.env.DB, updated.id);
-  return c.json({ ok: true, user: mapUserPublic(updated), stats });
+  return c.json({ ok: true, token: sessionToken, user: mapUserPublic(updated), stats });
 });
 
 authRoutes.post('/resend-verification', optionalAuth, async (c) => {
@@ -546,14 +549,16 @@ authRoutes.post('/upgrade-guest', requireAuth, async (c) => {
   const { hash, salt } = await hashPassword(password);
   const now = Date.now();
 
-  await c.env.DB.prepare(
-    `UPDATE users
-     SET email = ?, username = ?, display_name = ?, password_hash = ?, password_salt = ?,
-         is_guest = 0, email_verified = 0, auth_provider = 'local', updated_at = ?
-     WHERE id = ?`,
-  )
-    .bind(normalizedEmail, username, displayName, hash, salt, now, user.id)
-    .run();
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `UPDATE users
+       SET email = ?, username = ?, display_name = ?, password_hash = ?, password_salt = ?,
+           is_guest = 0, email_verified = 0, auth_provider = 'local', updated_at = ?
+       WHERE id = ?`,
+    ).bind(normalizedEmail, username, displayName, hash, salt, now, user.id),
+    c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
+  ]);
+  clearSessionCookie(c);
 
   await logActivity(c.env.DB, {
     userId: user.id,
@@ -772,6 +777,17 @@ authRoutes.post('/login', async (c) => {
   const valid = await verifyPassword(password, userRow.password_hash, userRow.password_salt);
   if (!valid) {
     return c.json({ error: 'Invalid credentials', code: 'INVALID_CREDENTIALS' }, 401);
+  }
+
+  if (!userRow.email_verified && !userRow.is_guest) {
+    return c.json(
+      {
+        error: 'Please verify your email address before signing in',
+        code: 'EMAIL_NOT_VERIFIED',
+        details: { email: userRow.email },
+      },
+      403,
+    );
   }
 
   const { token } = await createSessionForUser(c.env.DB, userRow.id, c.req.header('User-Agent') ?? '');

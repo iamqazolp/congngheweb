@@ -170,10 +170,13 @@ export const api = {
       body: JSON.stringify(data),
     }),
   verifyEmail: (data: VerifyEmailRequest) =>
-    apiFetch<{ ok: boolean; user: UserPublic; stats: UserStats }>('/api/auth/verify-email', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }),
+    apiFetch<{ ok: boolean; token?: string; user: UserPublic; stats: UserStats }>(
+      '/api/auth/verify-email',
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      },
+    ),
   resendVerification: (data: ResendVerificationRequest = {}) =>
     apiFetch<{
       ok: boolean;

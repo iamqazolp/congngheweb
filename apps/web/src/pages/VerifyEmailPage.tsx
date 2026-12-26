@@ -169,11 +169,13 @@ export function VerifyEmailPage() {
               )}
               <Input
                 label="6-digit verification code"
-                placeholder="123456"
+                placeholder="000000"
                 inputMode="numeric"
+                autoComplete="one-time-code"
                 maxLength={6}
                 value={code}
                 onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                className="text-center font-mono text-[20px] font-semibold tracking-[0.28em] tabular-nums"
                 autoFocus
               />
               <Button
@@ -183,7 +185,7 @@ export function VerifyEmailPage() {
                 loading={status === 'verifying'}
                 className="mt-1 w-full"
               >
-                Verify email
+                Verify &amp; sign in
               </Button>
             </form>
 

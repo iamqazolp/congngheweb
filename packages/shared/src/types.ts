@@ -504,10 +504,11 @@ export interface AuthProvidersResponse {
 }
 
 export interface AuthResponse {
-  token: string;
+  token?: string;
   user: UserPublic;
   stats: UserStats;
   verificationRequired?: boolean;
+  message?: string;
   devVerification?: DevEmailCodeHint;
 }
 

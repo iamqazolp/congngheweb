@@ -119,6 +119,9 @@ export const requireAuth: MiddlewareHandler<AppContextEnv> = async (c, next) => 
   if (!resolved) {
     throw new HTTPException(401, { message: 'Session expired or invalid' });
   }
+  if (!resolved.user.isGuest && !resolved.user.emailVerified) {
+    throw new HTTPException(403, { message: 'Please verify your email address before continuing' });
+  }
   c.set('user', resolved.user);
   c.set('sessionId', resolved.sessionId);
   c.set('sessionToken', token);

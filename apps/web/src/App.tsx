@@ -43,6 +43,10 @@ function RequireAuth({ children }: { children: ReactNode }) {
     return <Navigate to={target} replace />;
   }
 
+  if (!user.isGuest && !user.emailVerified) {
+    return <Navigate to={`/verify-email?email=${encodeURIComponent(user.email)}`} replace />;
+  }
+
   return <>{children}</>;
 }
 

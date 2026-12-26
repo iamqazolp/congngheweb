@@ -34,9 +34,13 @@ interface AuthContextValue {
   loading: boolean;
   devVerification: DevEmailCodeHint | null;
   login: (data: LoginRequest) => Promise<void>;
-  register: (data: RegisterRequest) => Promise<{ devVerification?: DevEmailCodeHint }>;
+  register: (
+    data: RegisterRequest,
+  ) => Promise<{ verificationRequired?: boolean; email?: string; devVerification?: DevEmailCodeHint }>;
   continueAsGuest: (displayName?: string) => Promise<void>;
-  upgradeGuest: (data: UpgradeGuestRequest) => Promise<{ devVerification?: DevEmailCodeHint }>;
+  upgradeGuest: (
+    data: UpgradeGuestRequest,
+  ) => Promise<{ verificationRequired?: boolean; email?: string; devVerification?: DevEmailCodeHint }>;
   verifyEmail: (data: VerifyEmailRequest) => Promise<void>;
   resendVerification: (email?: string) => Promise<{ devVerification?: DevEmailCodeHint; alreadyVerified?: boolean }>;
   logout: () => Promise<void>;
@@ -62,7 +66,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setDevVerification(null);
       }
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         setStoredToken(null);
         setToken(null);
         setUser(null);
@@ -110,23 +114,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const register = useCallback(async (data: RegisterRequest) => {
     const res = await api.register(data);
-    if (res.token) {
+    setDevVerification(res.devVerification ?? null);
+    if (res.token && !res.verificationRequired) {
       setStoredToken(res.token);
       setToken(res.token);
+      setUser(res.user);
+      setStats((res.stats as AuthStats) ?? null);
+    } else {
+      setStoredToken(null);
+      setToken(null);
+      setUser(null);
+      setStats(null);
     }
-    setUser(res.user);
-    setStats((res.stats as AuthStats) ?? null);
-    setDevVerification(res.devVerification ?? null);
-    if (!res.stats) {
-      try {
-        const me = await api.me();
-        setUser(me.user);
-        setStats((me.stats as AuthStats) ?? null);
-      } catch {
-        // Keep register result
-      }
-    }
-    return { devVerification: res.devVerification };
+    return {
+      verificationRequired: Boolean(res.verificationRequired || !res.token),
+      email: res.user.email,
+      devVerification: res.devVerification,
+    };
   }, []);
 
   const continueAsGuest = useCallback(async (displayName?: string) => {
@@ -142,14 +146,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const upgradeGuest = useCallback(async (data: UpgradeGuestRequest) => {
     const res = await api.upgradeGuest(data);
-    setUser(res.user);
-    setStats((res.stats as AuthStats) ?? null);
     setDevVerification(res.devVerification ?? null);
-    return { devVerification: res.devVerification };
+    if (res.verificationRequired) {
+      setStoredToken(null);
+      setToken(null);
+      setUser(null);
+      setStats(null);
+    } else {
+      setUser(res.user);
+      setStats((res.stats as AuthStats) ?? null);
+    }
+    return {
+      verificationRequired: Boolean(res.verificationRequired),
+      email: res.user.email,
+      devVerification: res.devVerification,
+    };
   }, []);
 
   const verifyEmail = useCallback(async (data: VerifyEmailRequest) => {
     const res = await api.verifyEmail(data);
+    if (res.token) {
+      setStoredToken(res.token);
+      setToken(res.token);
+    }
     setUser(res.user);
     setStats((res.stats as AuthStats) ?? null);
     setDevVerification(null);
