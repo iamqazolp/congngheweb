@@ -63,9 +63,19 @@ export function CommandPaletteModal({
       .catch(() => {})
       .finally(() => setLoading(false));
 
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 20);
-    return () => window.clearTimeout(timer);
-  }, [open]);
+    const onWindowKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onWindowKeyDown);
+    const raf = window.requestAnimationFrame(() => inputRef.current?.focus());
+    return () => {
+      window.removeEventListener('keydown', onWindowKeyDown);
+      window.cancelAnimationFrame(raf);
+    };
+  }, [open, onClose]);
 
   const quickCreate = async (type: DocumentType, defaultTitle: string) => {
     if (creating) return;

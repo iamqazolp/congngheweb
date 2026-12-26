@@ -412,7 +412,8 @@ def run_suite() -> int:
         ws_write_result = bob.evaluate(
             """async ({ apiUrl, docId, token }) => {
                 // Dynamically open WS using viewer token and try sending a crafted MSG_SYNC update byte frame
-                const wsUrl = `ws://127.0.0.1:8787/ws/rooms/${encodeURIComponent(docId)}?token=${encodeURIComponent(token)}`;
+                const wsBase = apiUrl.replace(/^http/, 'ws').replace(/\/$/, '');
+                const wsUrl = `${wsBase}/ws/rooms/${encodeURIComponent(docId)}?token=${encodeURIComponent(token)}`;
                 return await new Promise((resolve) => {
                     const ws = new WebSocket(wsUrl);
                     ws.binaryType = 'arraybuffer';
@@ -777,7 +778,7 @@ def run_suite() -> int:
         log_ok(f"Whiteboard elements synced live to Bob (rects={bob_rect_count}, paths={bob_path_count})")
 
         # Move Alice's pointer -> verify Bob sees Alice's live cursor
-        alice.get_by_role("button", name="Select").click()
+        alice.get_by_role("button", name="Select", exact=True).click()
         alice.mouse.move(base_x + 180, base_y + 140, steps=5)
         time.sleep(0.4)
         expect(bob.locator("main").get_by_text(re.compile("Alice", re.I)).first).to_be_visible(timeout=8000)

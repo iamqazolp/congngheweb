@@ -7,19 +7,24 @@ import * as Y from 'yjs';
 import {
   canComment,
   canEdit,
+  CreateOrganizationRequestSchema,
   decodeRoomEventPayload,
   encodeRoomEventFrame,
+  ForgotPasswordRequestSchema,
   maxRole,
   MSG_AWARENESS,
   MSG_ROOM_EVENT,
   MSG_SYNC,
+  ResetPasswordRequestSchema,
   seedYDocFromTemplate,
   unwrapWireFrame,
+  VerifyEmailRequestSchema,
   wrapWireFrame,
 } from '@collabstudio/shared';
 import {
   base64ToBytes,
   bytesToBase64,
+  generateOtpCode,
   generateSessionToken,
   generateShareToken,
   hashPassword,
@@ -211,5 +216,32 @@ describe('Yjs wire protocol & RBAC helpers', () => {
     expect(maxRole('viewer', 'editor')).toBe('editor');
     expect(maxRole('owner', 'viewer')).toBe('owner');
     expect(maxRole(null, 'viewer')).toBe('viewer');
+  });
+
+  it('generates 6-digit OTP codes and validates auth/org schemas', () => {
+    for (let i = 0; i < 20; i++) {
+      const code = generateOtpCode();
+      expect(code).toMatch(/^\d{6}$/);
+    }
+
+    expect(VerifyEmailRequestSchema.safeParse({ email: 'alice@gmail.com', code: '123456' }).success).toBe(true);
+    expect(VerifyEmailRequestSchema.safeParse({ code: '12' }).success).toBe(false);
+    expect(ForgotPasswordRequestSchema.safeParse({ email: 'alice@gmail.com' }).success).toBe(true);
+    expect(
+      ResetPasswordRequestSchema.safeParse({
+        email: 'alice@gmail.com',
+        code: '654321',
+        newPassword: 'NewPassword123!',
+      }).success,
+    ).toBe(true);
+    expect(
+      ResetPasswordRequestSchema.safeParse({
+        email: 'alice@gmail.com',
+        code: '654321',
+        newPassword: 'short',
+      }).success,
+    ).toBe(false);
+    expect(CreateOrganizationRequestSchema.safeParse({ name: 'Design Team' }).success).toBe(true);
+    expect(CreateOrganizationRequestSchema.safeParse({ name: 'A' }).success).toBe(false);
   });
 });

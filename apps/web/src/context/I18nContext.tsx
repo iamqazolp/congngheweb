@@ -21,7 +21,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     'nav.signOut': 'Sign out',
     'action.new': 'New',
     'action.import': 'Import .md/.txt',
-    'action.search': 'Search documents...',
+    'action.search': 'Search files…',
     'action.share': 'Share',
     'action.comments': 'Comments',
     'action.chat': 'Chat',
