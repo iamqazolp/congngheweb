@@ -10,6 +10,11 @@
   touch-action: none;
 }
 
+.wb-canvas-shell:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: -2px;
+}
+
 .wb-cursor-default {
   cursor: default;
 }
@@ -41,6 +46,10 @@
   line-height: 1.35;
   color: var(--color-ink);
   overflow: hidden;
+  user-select: text;
+  -webkit-user-select: text;
+  pointer-events: auto;
+  cursor: text;
 }
 
 .wb-range-input {

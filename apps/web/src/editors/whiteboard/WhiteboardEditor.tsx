@@ -1818,7 +1818,95 @@ function WhiteboardEditorInner({
         </g>
       </svg>
 
-      {/* Inline text editor previously inside SVG foreignObject */}
+      {/* Inline HTML Overlay Editor for Text / Sticky / Shape Labels (outside SVG so focus & typing always work) */}
+      {editable &&
+        editingElement &&
+        editingBounds &&
+        (() => {
+          const pad =
+            editingElement.type === 'sticky' ? 12 : editingElement.type === 'text' ? 0 : 10;
+          const boxX = viewport.x + (editingBounds.x + pad) * viewport.zoom;
+          const boxY = viewport.y + (editingBounds.y + pad) * viewport.zoom;
+          const boxW = Math.max(80, editingBounds.width - pad * 2) * viewport.zoom;
+          const boxH = Math.max(36, editingBounds.height - pad * 2) * viewport.zoom;
+          const fontSizePx = (editingElement.fontSize ?? 15) * viewport.zoom;
+
+          return (
+            <div
+              className="absolute z-10"
+              style={{
+                left: `${boxX}px`,
+                top: `${boxY}px`,
+                width: `${boxW}px`,
+                minHeight: `${boxH}px`,
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+            >
+              <textarea
+                ref={inlineTextareaRef}
+                autoFocus
+                aria-label="Whiteboard text input"
+                placeholder={
+                  editingElement.type === 'sticky' ? 'Write a note…' : 'Type text…'
+                }
+                className={cn(
+                  'wb-inline-editor block w-full',
+                  editingElement.type === 'text' &&
+                    'rounded-[4px] border border-brand/70 bg-surface/90 px-1.5 py-0.5 shadow-sm',
+                )}
+                style={{
+                  minHeight: `${boxH}px`,
+                  height: `${boxH}px`,
+                  fontSize: `${fontSizePx}px`,
+                  fontWeight: editingElement.type === 'sticky' ? 400 : 500,
+                  textAlign:
+                    editingElement.type === 'rect' ||
+                    editingElement.type === 'ellipse' ||
+                    editingElement.type === 'diamond'
+                      ? 'center'
+                      : 'left',
+                  color: editingElement.type === 'text' ? editingElement.stroke : '#0F172A',
+                }}
+                value={editingElement.text ?? ''}
+                onChange={(e) => {
+                  const nextText = e.target.value;
+                  let nextHeight = editingElement.height;
+                  if (editingElement.type === 'text') {
+                    const neededWorldH = Math.ceil(e.target.scrollHeight / viewport.zoom);
+                    if (neededWorldH > editingElement.height) {
+                      nextHeight = neededWorldH;
+                    }
+                  }
+                  commitElement({
+                    ...editingElement,
+                    text: nextText,
+                    height: nextHeight,
+                    updatedAt: Date.now(),
+                  });
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setEditingId(null);
+                  }
+                }}
+                onBlur={() => {
+                  if (performance.now() - editingOpenedAtRef.current < 150) {
+                    inlineTextareaRef.current?.focus();
+                    return;
+                  }
+                  setEditingId(null);
+                }}
+              />
+            </div>
+          );
+        })()}
 
       {/* Top Floating Studio Tool Dock (Editable) or Read-Only Pill */}
       {editable ? (
