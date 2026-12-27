@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import {
   AdminUpdateUserRequestSchema,
+  type AdminAuditLogRecord,
   type AdminDocumentRecord,
   type AdminOrgRecord,
   type AdminOverviewResponse,
@@ -505,4 +506,81 @@ adminRoutes.delete('/orgs/:orgId', async (c) => {
   });
 
   return c.json({ ok: true });
+});
+
+// ---------------------------------------------------------------------------
+// Global Audit Logs
+// ---------------------------------------------------------------------------
+
+adminRoutes.get('/audit-logs', async (c) => {
+  const q = (c.req.query('q') ?? '').trim();
+  const action = (c.req.query('action') ?? 'all').trim();
+
+  const where: string[] = [];
+  const params: string[] = [];
+
+  if (action && action !== 'all') {
+    const escapedPrefix = `${action.replace(/[\\%_]/g, '\\$&')}%`;
+    where.push("a.action LIKE ? ESCAPE '\\'");
+    params.push(escapedPrefix);
+  }
+  if (q.length > 0) {
+    const escaped = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+    where.push(
+      "(a.action LIKE ? ESCAPE '\\' COLLATE NOCASE OR u.username LIKE ? ESCAPE '\\' COLLATE NOCASE OR u.display_name LIKE ? ESCAPE '\\' COLLATE NOCASE OR COALESCE(d.title, '') LIKE ? ESCAPE '\\' COLLATE NOCASE OR a.metadata_json LIKE ? ESCAPE '\\' COLLATE NOCASE)",
+    );
+    params.push(escaped, escaped, escaped, escaped, escaped);
+  }
+
+  const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+  const { results } = await c.env.DB.prepare(
+    `SELECT a.id, a.user_id, a.document_id, a.action, a.metadata_json, a.created_at,
+            u.display_name AS user_name, u.username AS user_username, u.avatar_color AS user_avatar_color,
+            d.title AS document_title
+     FROM activity_logs a
+     INNER JOIN users u ON u.id = a.user_id
+     LEFT JOIN documents d ON d.id = a.document_id
+     ${whereClause}
+     ORDER BY a.created_at DESC
+     LIMIT 150`,
+  )
+    .bind(...params)
+    .all<{
+      id: string;
+      user_id: string;
+      document_id: string | null;
+      action: string;
+      metadata_json: string;
+      created_at: number;
+      user_name: string;
+      user_username: string;
+      user_avatar_color: string;
+      document_title: string | null;
+    }>();
+
+  const logs: AdminAuditLogRecord[] = (results ?? []).map((row) => {
+    let metadata: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(row.metadata_json || '{}');
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        metadata = parsed as Record<string, unknown>;
+      }
+    } catch {
+      metadata = {};
+    }
+    return {
+      id: row.id,
+      userId: row.user_id,
+      userName: row.user_name,
+      userUsername: row.user_username,
+      userAvatarColor: row.user_avatar_color,
+      documentId: row.document_id ?? null,
+      documentTitle: row.document_title ?? null,
+      action: row.action,
+      metadata,
+      createdAt: row.created_at,
+    };
+  });
+
+  return c.json({ logs });
 });

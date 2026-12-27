@@ -1,6 +1,7 @@
 import type {
   ActiveSessionInfo,
   ActivityLog,
+  AdminAuditLogRecord,
   AdminDocumentRecord,
   AdminOrgRecord,
   AdminOverviewResponse,
@@ -539,4 +540,13 @@ export const api = {
     apiFetch<{ ok: boolean }>(`/api/admin/orgs/${encodeURIComponent(orgId)}`, {
       method: 'DELETE',
     }),
+  adminListAuditLogs: (params: { q?: string; action?: string } = {}) => {
+    const search = new URLSearchParams();
+    if (params.q) search.set('q', params.q);
+    if (params.action && params.action !== 'all') search.set('action', params.action);
+    const qs = search.toString();
+    return apiFetch<{ logs: AdminAuditLogRecord[] }>(
+      `/api/admin/audit-logs${qs ? `?${qs}` : ''}`,
+    );
+  },
 };

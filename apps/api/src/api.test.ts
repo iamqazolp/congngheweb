@@ -5,6 +5,7 @@ import * as syncProtocol from 'y-protocols/sync';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import {
+  AdminUpdateUserRequestSchema,
   canComment,
   canEdit,
   CreateOrganizationRequestSchema,
@@ -17,10 +18,14 @@ import {
   MSG_SYNC,
   ResetPasswordRequestSchema,
   seedYDocFromTemplate,
+  SystemRoleSchema,
   unwrapWireFrame,
   VerifyEmailRequestSchema,
   wrapWireFrame,
 } from '@collabstudio/shared';
+import { Hono } from 'hono';
+import type { AppContextEnv } from './env';
+import { requireAdmin } from './middleware/auth';
 import {
   base64ToBytes,
   bytesToBase64,
@@ -243,5 +248,93 @@ describe('Yjs wire protocol & RBAC helpers', () => {
     ).toBe(false);
     expect(CreateOrganizationRequestSchema.safeParse({ name: 'Design Team' }).success).toBe(true);
     expect(CreateOrganizationRequestSchema.safeParse({ name: 'A' }).success).toBe(false);
+  });
+});
+
+describe('system admin schemas and access guard', () => {
+  it('validates AdminUpdateUserRequestSchema and SystemRoleSchema', () => {
+    expect(SystemRoleSchema.safeParse('admin').success).toBe(true);
+    expect(SystemRoleSchema.safeParse('user').success).toBe(true);
+    expect(SystemRoleSchema.safeParse('superadmin').success).toBe(false);
+
+    expect(AdminUpdateUserRequestSchema.safeParse({ systemRole: 'admin' }).success).toBe(true);
+    expect(AdminUpdateUserRequestSchema.safeParse({ isSuspended: true }).success).toBe(true);
+    expect(AdminUpdateUserRequestSchema.safeParse({ emailVerified: true }).success).toBe(true);
+    expect(AdminUpdateUserRequestSchema.safeParse({}).success).toBe(false);
+  });
+
+  it('enforces requireAdmin for unauthenticated, non-admin, suspended, and admin callers', async () => {
+    const now = Date.now();
+    const createMockDb = (row: Record<string, unknown> | null) =>
+      ({
+        prepare: () => ({
+          bind: () => ({
+            first: async () => row,
+            run: async () => ({ success: true, meta: { changes: 1 } }),
+          }),
+        }),
+      }) as unknown as D1Database;
+
+    const app = new Hono<AppContextEnv>();
+    app.get('/admin-check', requireAdmin, (c) => c.json({ ok: true, role: c.get('user')?.systemRole }));
+
+    // 1. Missing token -> 401
+    const noTokenRes = await app.fetch(
+      new Request('http://localhost/admin-check'),
+      { DB: createMockDb(null) } as unknown as AppContextEnv['Bindings'],
+    );
+    expect(noTokenRes.status).toBe(401);
+
+    const baseUserRow = {
+      id: 'u1',
+      email: 'user@example.com',
+      username: 'regular',
+      display_name: 'Regular User',
+      avatar_color: '#1D4ED8',
+      bio: '',
+      email_verified: 1,
+      is_guest: 0,
+      auth_provider: 'local',
+      system_role: 'user',
+      is_suspended: 0,
+      created_at: now,
+      updated_at: now,
+      session_id: 's1',
+      session_expires_at: now + 60_000,
+      session_last_seen_at: now,
+    };
+
+    // 2. Non-admin user -> 403
+    const regularRes = await app.fetch(
+      new Request('http://localhost/admin-check', {
+        headers: { Authorization: 'Bearer regular-token' },
+      }),
+      { DB: createMockDb(baseUserRow) } as unknown as AppContextEnv['Bindings'],
+    );
+    expect(regularRes.status).toBe(403);
+
+    // 3. Suspended admin -> 401 (session immediately revoked on resolveSessionUser)
+    const suspendedRes = await app.fetch(
+      new Request('http://localhost/admin-check', {
+        headers: { Authorization: 'Bearer suspended-token' },
+      }),
+      {
+        DB: createMockDb({ ...baseUserRow, system_role: 'admin', is_suspended: 1 }),
+      } as unknown as AppContextEnv['Bindings'],
+    );
+    expect(suspendedRes.status).toBe(401);
+
+    // 4. Active admin -> 200
+    const adminRes = await app.fetch(
+      new Request('http://localhost/admin-check', {
+        headers: { Authorization: 'Bearer admin-token' },
+      }),
+      {
+        DB: createMockDb({ ...baseUserRow, system_role: 'admin', is_suspended: 0 }),
+      } as unknown as AppContextEnv['Bindings'],
+    );
+    expect(adminRes.status).toBe(200);
+    const body = (await adminRes.json()) as { ok: boolean; role: string };
+    expect(body).toEqual({ ok: true, role: 'admin' });
   });
 });

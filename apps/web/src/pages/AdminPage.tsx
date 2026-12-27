@@ -25,6 +25,7 @@ import {
   Users,
 } from 'lucide-react';
 import type {
+  AdminAuditLogRecord,
   AdminDocumentRecord,
   AdminOrgRecord,
   AdminOverviewResponse,
@@ -42,6 +43,7 @@ import { cn, formatRelativeTime } from '@/lib/utils';
 type AdminTab = 'overview' | 'users' | 'content' | 'audit';
 type UserFilter = 'all' | 'admin' | 'guest' | 'unverified' | 'suspended';
 type DocFilter = 'all' | 'doc' | 'pptx' | 'whiteboard' | 'shared';
+type AuditFilter = 'all' | 'admin.' | 'auth.' | 'document.' | 'permission.' | 'org.';
 
 const DOC_FILTERS: Array<{ id: DocFilter; label: string }> = [
   { id: 'all', label: 'All files' },
@@ -50,6 +52,23 @@ const DOC_FILTERS: Array<{ id: DocFilter; label: string }> = [
   { id: 'whiteboard', label: 'Whiteboards' },
   { id: 'shared', label: 'Public Links' },
 ];
+
+const AUDIT_FILTERS: Array<{ id: AuditFilter; label: string }> = [
+  { id: 'all', label: 'All events' },
+  { id: 'admin.', label: 'Admin' },
+  { id: 'auth.', label: 'Auth' },
+  { id: 'document.', label: 'Documents' },
+  { id: 'permission.', label: 'Permissions' },
+  { id: 'org.', label: 'Teams' },
+];
+
+function summarizeAuditMeta(meta: Record<string, unknown>): string {
+  const entries = Object.entries(meta)
+    .filter(([, v]) => v !== null && v !== undefined && v !== '')
+    .slice(0, 4)
+    .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`);
+  return entries.join(' · ');
+}
 
 const TABS: Array<{ id: AdminTab; label: string; icon: typeof ShieldCheck }> = [
   { id: 'overview', label: 'Overview', icon: ShieldCheck },
@@ -92,6 +111,12 @@ export function AdminPage() {
   const [docToDelete, setDocToDelete] = useState<AdminDocumentRecord | null>(null);
   const [orgToDelete, setOrgToDelete] = useState<AdminOrgRecord | null>(null);
   const [deletingContent, setDeletingContent] = useState(false);
+
+  // Global audit logs state
+  const [auditLogs, setAuditLogs] = useState<AdminAuditLogRecord[]>([]);
+  const [loadingAudit, setLoadingAudit] = useState(false);
+  const [auditQuery, setAuditQuery] = useState('');
+  const [auditFilter, setAuditFilter] = useState<AuditFilter>('all');
 
   const loadOverview = useCallback(async () => {
     setLoadingOverview(true);
@@ -150,6 +175,25 @@ export function AdminPage() {
     }
   }, [contentQuery, docFilter, toast]);
 
+  const loadAuditLogs = useCallback(async () => {
+    setLoadingAudit(true);
+    try {
+      const res = await api.adminListAuditLogs({
+        q: auditQuery.trim(),
+        action: auditFilter,
+      });
+      setAuditLogs(res.logs ?? []);
+    } catch (err) {
+      toast({
+        tone: 'danger',
+        title: 'Could not load audit logs',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setLoadingAudit(false);
+    }
+  }, [auditQuery, auditFilter, toast]);
+
   useEffect(() => {
     void loadOverview();
   }, [loadOverview]);
@@ -165,6 +209,12 @@ export function AdminPage() {
     const timer = window.setTimeout(() => void loadContent(), 160);
     return () => window.clearTimeout(timer);
   }, [activeTab, loadContent]);
+
+  useEffect(() => {
+    if (activeTab !== 'audit') return;
+    const timer = window.setTimeout(() => void loadAuditLogs(), 160);
+    return () => window.clearTimeout(timer);
+  }, [activeTab, loadAuditLogs]);
 
   const handleUpdateUser = async (
     target: AdminUserRecord,
@@ -285,6 +335,7 @@ export function AdminPage() {
     void loadOverview();
     if (activeTab === 'users') void loadUsers();
     if (activeTab === 'content') void loadContent();
+    if (activeTab === 'audit') void loadAuditLogs();
   };
 
   const stats = overview?.stats;
@@ -308,7 +359,7 @@ export function AdminPage() {
         <Button
           variant="outline"
           size="sm"
-          loading={loadingOverview || loadingUsers || loadingContent}
+          loading={loadingOverview || loadingUsers || loadingContent || loadingAudit}
           leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
           onClick={handleRefreshAll}
         >
@@ -776,8 +827,8 @@ export function AdminPage() {
                             <td className="px-4 py-3">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 {isShared ? (
-                                  <Badge variant={doc.shareMode === 'edit' ? 'warning' : 'brand'}>
-                                    {doc.shareMode === 'edit' ? 'Public Edit' : 'Public View'}
+                                  <Badge variant={doc.shareMode === 'editor' ? 'warning' : 'brand'}>
+                                    {doc.shareMode === 'editor' ? 'Public Edit' : 'Public View'}
                                   </Badge>
                                 ) : (
                                   <Badge variant="neutral">Private</Badge>
@@ -797,9 +848,9 @@ export function AdminPage() {
                               <div className="inline-flex items-center justify-end gap-1">
                                 {!doc.deletedAt && (
                                   <Link
-                                    to={`/studio/${doc.id}`}
+                                    to={`/doc/${doc.id}`}
                                     className="inline-flex h-7 items-center rounded-sm px-2 text-[12px] text-ink-secondary hover:bg-muted hover:text-ink"
-                                    title="Open in Studio"
+                                    title="Open document"
                                   >
                                     <ExternalLink className="h-3.5 w-3.5" />
                                   </Link>
@@ -922,10 +973,102 @@ export function AdminPage() {
           </div>
         )}
 
+        {/* Global Audit Logs Tab */}
         {activeTab === 'audit' && (
-          <div className="mt-6 rounded-lg border border-border bg-surface p-8 text-center text-[14px] text-ink-secondary">
-            Loading audit logs…
-          </div>
+          <section className="mt-6 rounded-lg border border-border bg-surface">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4">
+              <div className="relative w-full max-w-sm">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-ink-tertiary" />
+                <input
+                  type="search"
+                  value={auditQuery}
+                  onChange={(e) => setAuditQuery(e.target.value)}
+                  placeholder="Search action, @user, document, or metadata…"
+                  aria-label="Search audit logs"
+                  className="h-9 w-full rounded-sm border border-border bg-canvas pl-9 pr-3 text-[13px] text-ink placeholder:text-ink-tertiary focus:border-brand focus:bg-surface focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1">
+                {AUDIT_FILTERS.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setAuditFilter(f.id)}
+                    className={cn(
+                      'cursor-pointer rounded-sm px-2.5 py-1.5 text-[12px] font-medium transition-colors',
+                      auditFilter === f.id
+                        ? 'bg-brand-soft text-brand'
+                        : 'text-ink-secondary hover:bg-muted hover:text-ink',
+                    )}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {loadingAudit ? (
+              <p className="p-6 text-[13.5px] text-ink-secondary">Loading audit logs…</p>
+            ) : auditLogs.length === 0 ? (
+              <p className="p-8 text-center text-[14px] text-ink-secondary">
+                No audit events match the current filter.
+              </p>
+            ) : (
+              <ul className="divide-y divide-border">
+                {auditLogs.map((log) => {
+                  const metaSummary = summarizeAuditMeta(log.metadata);
+                  const badgeVariant = log.action.startsWith('admin.')
+                    ? 'brand'
+                    : log.action.startsWith('permission.')
+                      ? 'warning'
+                      : log.action.includes('delete')
+                        ? 'danger'
+                        : 'neutral';
+                  return (
+                    <li
+                      key={log.id}
+                      className="flex flex-wrap items-start justify-between gap-3 px-4 py-3 hover:bg-canvas/40"
+                    >
+                      <div className="flex min-w-0 items-start gap-3">
+                        <Avatar
+                          name={log.userName}
+                          color={log.userAvatarColor}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                            <span className="font-medium text-ink">{log.userName}</span>
+                            <span className="text-[12px] text-ink-tertiary">
+                              @{log.userUsername}
+                            </span>
+                            <Badge variant={badgeVariant}>{log.action}</Badge>
+                            {log.documentId && log.documentTitle && (
+                              <Link
+                                to={`/doc/${log.documentId}`}
+                                className="inline-flex items-center gap-1 truncate text-[12.5px] text-brand hover:underline"
+                              >
+                                <span>{log.documentTitle}</span>
+                                <ExternalLink className="h-3 w-3 shrink-0" />
+                              </Link>
+                            )}
+                          </div>
+                          {metaSummary && (
+                            <p className="mt-1 truncate font-mono text-[11.5px] text-ink-secondary">
+                              {metaSummary}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-ink-tertiary">
+                        {formatRelativeTime(log.createdAt)}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
         )}
       </main>
 
