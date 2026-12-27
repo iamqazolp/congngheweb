@@ -38,6 +38,12 @@ Built with React 19, Vite, Tailwind CSS v4, TipTap, Yjs CRDT + IndexedDB, Hono o
   - HTML overlay inline text editing for Textbox, Sticky Notes, and Shape labels + drag-and-drop / paste image elements
   - Live collaborator cursors, element property popover (fill, stroke, opacity, z-order, duplicate, delete), and undo/redo
   - Crisp vector (`.svg`) and raster (`.png`) exports
+- **System Administration Console (`/admin`)**
+  - Role-gated admin panel (`system_role = 'admin'`, auto-bootstrapped for the first registered account or configured via `ADMIN_EMAILS`)
+  - **System Overview & Health**: real-time KPIs for users, guests, active sessions, documents by type, public share links, teams, and Cloudflare edge integration status (D1, Durable Objects, R2, Google OAuth, Resend)
+  - **Users Management**: search & filter (`All`, `Admins`, `Guests`, `Unverified`, `Suspended`), verify emails, promote/demote administrators, revoke active sessions, suspend/unsuspend accounts with immediate lockout, and delete accounts
+  - **Documents & Teams Moderation**: audit all files and teams, filter active public share links, immediately disable public shares, or permanently remove documents and organizations
+  - **Global Audit Logs**: searchable, category-filtered timeline of administrative, auth, document, permission, and team events
 - **Offline-First CRDT Sync, Inline Comments, Chat & Version History**
   - Local `y-indexeddb` persistence keeps every edit intact when disconnected and merges automatically on reconnect via Yjs CRDT protocol
   - **Inline Comments Drawer** with quoted anchors, threaded replies, resolve/reopen, and real-time room broadcast
@@ -172,6 +178,13 @@ This builds `apps/web/dist` and deploys `collabstudio-api` with Workers Static A
 
 All static assets, REST requests, HttpOnly auth cookies, and collaborative WebSockets share a single HTTPS origin with zero CORS configuration required. You can optionally attach a custom domain under **Workers & Pages → `collabstudio-api` → Settings → Domains & Routes**.
 
-> **Optional production secrets & R2:** Configure `RESEND_API_KEY` + `MAIL_FROM` for real OTP emails, `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` for Google OAuth, and uncomment the `[[r2_buckets]]` (`MEDIA`) binding in `apps/api/wrangler.toml` for multi-megabyte image uploads (falls back to inline data URLs automatically when unset).
+> **Optional production secrets & R2:** Configure `RESEND_API_KEY` + `MAIL_FROM` for real OTP emails, `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` for Google OAuth, `ADMIN_EMAILS` (comma-separated emails granted admin role on registration), and uncomment the `[[r2_buckets]]` (`MEDIA`) binding in `apps/api/wrangler.toml` for multi-megabyte image uploads (falls back to inline data URLs automatically when unset).
 
-**Status:** v2 complete — all core & collaboration features verified end-to-end.
+### 6. Promote an Existing User to System Admin (Optional)
+The first registered user automatically receives `system_role = 'admin'` (or any email listed in `ADMIN_EMAILS`). To promote an existing user on remote D1:
+```bash
+bunx wrangler d1 execute collabstudio-db --remote \
+  --command "UPDATE users SET system_role = 'admin' WHERE email = 'you@example.com';"
+```
+
+**Status:** v3 complete — includes System Admin Console (`/admin`), full collaboration suite, and production deployment on Cloudflare Workers + D1 + Durable Objects.
