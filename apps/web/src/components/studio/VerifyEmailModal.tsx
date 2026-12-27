@@ -74,16 +74,13 @@ export function VerifyEmailModal({ open, onClose }: VerifyEmailModalProps) {
     >
       <div className="flex flex-col gap-4">
         {devVerification && (
-          <div className="rounded-md border border-border bg-brand-soft px-3.5 py-2.5 text-[13px] text-ink">
-            <div className="flex items-center gap-1.5 font-semibold text-brand">
-              <MailCheck className="h-4 w-4" strokeWidth={1.75} />
-              <span>Local mail preview</span>
+          <div className="rounded-md border border-border bg-canvas px-3.5 py-3 text-[13px] text-ink">
+            <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-ink-secondary">
+              <MailCheck className="h-4 w-4 text-brand" strokeWidth={1.75} />
+              <span>Your 6-digit verification code</span>
             </div>
-            <p className="mt-1 text-ink-secondary">
-              Your 6-digit code:{' '}
-              <span className="font-mono font-bold tracking-wider text-ink">
-                {devVerification.code}
-              </span>
+            <p className="mt-1 font-mono text-[16px] font-semibold tracking-wider text-ink tabular-nums">
+              {devVerification.code}
             </p>
           </div>
         )}

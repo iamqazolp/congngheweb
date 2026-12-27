@@ -143,7 +143,7 @@ export function PresentMode({ slides, initialIndex, title, onExit }: PresentMode
       {showNotes && (
         <div className="mx-auto mb-2 w-full max-w-3xl px-4">
           <div className="rounded-md border border-white/15 bg-[#1E293B] px-4 py-3">
-            <div className="mb-1 text-[11px] font-semibold tracking-wide text-slate-300 uppercase">
+            <div className="mb-1 text-[12px] font-medium text-slate-300">
               Speaker Notes
             </div>
             <p className="max-h-28 overflow-y-auto text-[14px] leading-relaxed text-slate-100 whitespace-pre-wrap">

@@ -257,7 +257,7 @@ export function AccountPage() {
             />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="font-display text-[28px] font-bold leading-tight tracking-[-0.02em] text-ink">
+                <h1 className="font-display text-[26px] font-semibold leading-tight tracking-[-0.02em] text-ink">
                   {displayName || user?.displayName}
                 </h1>
                 {user?.isGuest ? (
@@ -302,16 +302,16 @@ export function AccountPage() {
           className="mt-8 grid grid-cols-2 divide-y divide-border rounded-lg border border-border bg-surface sm:grid-cols-4 sm:divide-x sm:divide-y-0"
         >
           {[
-            { label: 'Owned Files', value: ownedCount },
-            { label: 'Shared With Me', value: sharedCount },
+            { label: 'Owned files', value: ownedCount },
+            { label: 'Shared with me', value: sharedCount },
             { label: 'Folders', value: folderCount },
             { label: 'Snapshots', value: snapshotCount },
           ].map((stat) => (
             <div key={stat.label} className="px-5 py-4">
-              <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-tertiary">
+              <p className="text-[12px] font-medium text-ink-tertiary">
                 {stat.label}
               </p>
-              <p className="mt-1 font-display text-[28px] font-bold leading-none tabular-nums text-ink">
+              <p className="mt-1.5 font-display text-[26px] font-semibold leading-none tabular-nums text-ink">
                 {stat.value}
               </p>
             </div>

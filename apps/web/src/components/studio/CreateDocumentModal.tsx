@@ -241,7 +241,7 @@ export function CreateDocumentModal({
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="text-[14px] font-medium text-ink">{tpl.name}</span>
-                      <span className="font-mono text-[11px] font-medium uppercase tracking-[0.04em] text-ink-tertiary">
+                      <span className="text-[11.5px] font-medium text-ink-tertiary">
                         {tpl.badge}
                       </span>
                     </div>
@@ -286,7 +286,7 @@ export function CreateDocumentModal({
                           <span className="truncate text-[14px] font-medium text-ink">
                             {tpl.title}
                           </span>
-                          <span className="font-mono text-[11px] font-medium uppercase tracking-[0.04em] text-brand">
+                          <span className="text-[11.5px] font-medium text-brand">
                             {tpl.orgId ? 'Team' : 'Personal'}
                           </span>
                         </div>

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { CheckCircle2, KeyRound, Layers, AlertCircle } from 'lucide-react';
+import { CheckCircle2, Layers, AlertCircle } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -56,20 +56,20 @@ export function ResetPasswordPage() {
     <div className="flex min-h-screen flex-col items-center justify-center bg-canvas px-6 py-12 text-ink">
       <Link to="/" className="mb-8 flex items-center gap-2.5">
         <Layers className="h-5 w-5 text-brand" strokeWidth={1.75} />
-        <span className="font-display text-[19px] font-bold tracking-tight text-ink">
+        <span className="font-display text-[18px] font-semibold tracking-tight text-ink">
           CollabStudio
         </span>
       </Link>
 
-      <div className="w-full max-w-md rounded-lg border border-border bg-surface p-6 shadow-sm sm:p-8">
+      <div className="w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-sm sm:p-8">
         {done ? (
           <div className="text-center">
             <CheckCircle2 className="mx-auto h-10 w-10 text-success" strokeWidth={1.75} />
-            <h1 className="mt-4 font-display text-[22px] font-bold text-ink">
+            <h1 className="mt-4 font-display text-[22px] font-semibold text-ink">
               Password reset complete
             </h1>
             <p className="mt-2 text-[14px] text-ink-secondary">
-              Your password has been updated and previous sessions were signed out.
+              Your password has been updated and previous sessions were signed out
             </p>
             <Button
               variant="primary"
@@ -83,19 +83,13 @@ export function ResetPasswordPage() {
         ) : (
           <>
             <div className="mb-6">
-              <div className="mb-3 inline-flex items-center gap-2 text-brand">
-                <KeyRound className="h-5 w-5" strokeWidth={1.75} />
-                <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.04em]">
-                  Password Recovery
-                </span>
-              </div>
-              <h1 className="font-display text-[24px] font-bold tracking-[-0.02em] text-ink">
+              <h1 className="font-display text-[22px] font-semibold tracking-[-0.015em] text-ink">
                 Choose a new password
               </h1>
               <p className="mt-1.5 text-[14px] text-ink-secondary">
                 {tokenParam
-                  ? 'Enter your new password below to finish resetting your account.'
-                  : 'Enter the 6-digit code sent to your email along with your new password.'}
+                  ? 'Enter your new password below to finish resetting your account'
+                  : 'Enter the 6-digit code sent to your email along with your new password'}
               </p>
             </div>
 

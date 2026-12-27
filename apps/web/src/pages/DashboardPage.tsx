@@ -632,8 +632,8 @@ export function DashboardPage() {
         {/* Teams / Organizations */}
         <div className="mt-6 border-t border-border pt-4">
           <div className="mb-1.5 flex items-center justify-between px-2.5">
-            <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-tertiary">
-              Workspaces & Teams
+            <span className="text-[12px] font-medium text-ink-tertiary">
+              Workspaces & teams
             </span>
             <button
               type="button"
@@ -726,7 +726,7 @@ export function DashboardPage() {
         {/* Folders */}
         <div className="mt-6 border-t border-border pt-4">
           <div className="mb-1.5 flex items-center justify-between px-2.5">
-            <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-tertiary">
+            <span className="text-[12px] font-medium text-ink-tertiary">
               Folders
             </span>
             <button
@@ -1056,7 +1056,7 @@ export function DashboardPage() {
                   </button>
                 </div>
               )}
-              <h1 className="font-display text-[28px] font-bold leading-tight tracking-[-0.02em] text-ink">
+              <h1 className="font-display text-[26px] font-semibold leading-tight tracking-[-0.02em] text-ink">
                 {activeHeading}
               </h1>
               <p className="mt-1 font-mono text-[12px] tabular-nums text-ink-tertiary">
@@ -1141,7 +1141,7 @@ export function DashboardPage() {
               </div>
             ) : viewMode === 'list' ? (
               <div className="overflow-visible rounded-lg border border-border bg-surface">
-                <div className="hidden grid-cols-12 gap-3 border-b border-border px-4 py-2.5 font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-tertiary sm:grid">
+                <div className="hidden grid-cols-12 gap-3 border-b border-border px-4 py-2.5 text-[12px] font-medium text-ink-tertiary sm:grid">
                   <div className="col-span-6">Name</div>
                   <div className="col-span-2">Folder</div>
                   <div className="col-span-2">Updated</div>

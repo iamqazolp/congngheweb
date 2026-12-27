@@ -1,10 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-<<<<<<< HEAD
-import { CheckCircle2, Layers, Loader2, MailCheck, AlertCircle } from 'lucide-react';
-=======
 import { CheckCircle2, ExternalLink, Layers, Loader2, AlertCircle } from 'lucide-react';
->>>>>>> 782d8ba (feat(auth-ui): add clear check-your-inbox notice and Open Gmail shortcut on verification screen)
 import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -93,20 +89,20 @@ export function VerifyEmailPage() {
     <div className="flex min-h-screen flex-col items-center justify-center bg-canvas px-6 py-12 text-ink">
       <Link to="/" className="mb-8 flex items-center gap-2.5">
         <Layers className="h-5 w-5 text-brand" strokeWidth={1.75} />
-        <span className="font-display text-[19px] font-bold tracking-tight text-ink">
+        <span className="font-display text-[18px] font-semibold tracking-tight text-ink">
           CollabStudio
         </span>
       </Link>
 
-      <div className="w-full max-w-md rounded-lg border border-border bg-surface p-6 shadow-sm sm:p-8">
+      <div className="w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-sm sm:p-8">
         {status === 'verified' ? (
           <div className="text-center">
             <CheckCircle2 className="mx-auto h-10 w-10 text-success" strokeWidth={1.75} />
-            <h1 className="mt-4 font-display text-[22px] font-bold text-ink">
+            <h1 className="mt-4 font-display text-[22px] font-semibold text-ink">
               Email verified
             </h1>
             <p className="mt-2 text-[14px] text-ink-secondary">
-              Your email address is confirmed. You have full access to your CollabStudio workspace.
+              Your email address is confirmed and your workspace is ready
             </p>
             <Button
               variant="primary"
@@ -120,20 +116,14 @@ export function VerifyEmailPage() {
         ) : status === 'verifying' && tokenParam ? (
           <div className="py-6 text-center">
             <Loader2 className="mx-auto h-7 w-7 animate-spin text-brand" />
-            <h1 className="mt-4 font-display text-[20px] font-bold text-ink">
+            <h1 className="mt-4 font-display text-[20px] font-semibold text-ink">
               Verifying your email…
             </h1>
           </div>
         ) : (
           <>
             <div className="mb-5">
-              <div className="mb-3 inline-flex items-center gap-2 text-brand">
-                <MailCheck className="h-5 w-5" strokeWidth={1.75} />
-                <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.04em]">
-                  Account Verification
-                </span>
-              </div>
-              <h1 className="font-display text-[24px] font-bold tracking-[-0.02em] text-ink">
+              <h1 className="font-display text-[22px] font-semibold tracking-[-0.015em] text-ink">
                 Confirm your email
               </h1>
               <p className="mt-1.5 text-[14px] text-ink-secondary">
@@ -161,11 +151,10 @@ export function VerifyEmailPage() {
             </div>
 
             {devVerification && (
-              <div className="mb-5 rounded-md border border-border bg-brand-soft px-3.5 py-3 text-[13px] text-ink">
-                <p className="font-semibold text-brand">Local mail preview</p>
-                <p className="mt-1 text-ink-secondary">
-                  No SMTP/Resend key configured. Your 6-digit code is{' '}
-                  <span className="font-mono font-bold text-ink">{devVerification.code}</span>.
+              <div className="mb-5 rounded-md border border-border bg-canvas px-3.5 py-3 text-[13px] text-ink">
+                <p className="font-medium text-ink-secondary">Your 6-digit verification code</p>
+                <p className="mt-1 font-mono text-[16px] font-semibold tracking-wider text-ink tabular-nums">
+                  {devVerification.code}
                 </p>
               </div>
             )}

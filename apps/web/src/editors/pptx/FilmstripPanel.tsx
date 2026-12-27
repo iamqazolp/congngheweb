@@ -91,7 +91,7 @@ export function FilmstripPanel({
                 aria-label="Slide layout presets"
                 className="absolute top-full right-0 z-40 mt-1.5 w-52 rounded-md border border-border bg-surface p-1 shadow-md"
               >
-                <div className="px-2.5 py-1.5 text-[11px] font-semibold tracking-wide text-ink-tertiary uppercase">
+                <div className="px-2.5 py-1.5 text-[12px] font-medium text-ink-tertiary">
                   Choose layout
                 </div>
                 {LAYOUT_OPTIONS.map((opt) => (

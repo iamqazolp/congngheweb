@@ -370,11 +370,11 @@ export function AdminPage() {
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 className="font-display text-[28px] font-bold leading-tight tracking-[-0.02em] text-ink">
+            <h1 className="font-display text-[26px] font-semibold leading-tight tracking-[-0.02em] text-ink">
               Administration Console
             </h1>
             <p className="mt-1 text-[14px] text-ink-secondary">
-              Monitor workspace health, manage user accounts, moderate shared files, and review audit logs.
+              Workspace metrics, user accounts, shared files, and audit history
             </p>
           </div>
         </div>
@@ -415,31 +415,31 @@ export function AdminPage() {
             >
               {[
                 {
-                  label: 'Total Users',
+                  label: 'Total users',
                   value: stats?.usersTotal ?? 0,
                   sub: `${stats?.usersRegistered ?? 0} registered · ${stats?.usersGuests ?? 0} guest`,
                 },
                 {
-                  label: 'Active Documents',
+                  label: 'Active documents',
                   value: stats?.documentsTotal ?? 0,
-                  sub: `${stats?.documentsDoc ?? 0} doc · ${stats?.documentsPptx ?? 0} pptx · ${stats?.documentsWhiteboard ?? 0} board`,
+                  sub: `${stats?.documentsDoc ?? 0} doc · ${stats?.documentsPptx ?? 0} slides · ${stats?.documentsWhiteboard ?? 0} board`,
                 },
                 {
-                  label: 'Teams / Orgs',
+                  label: 'Teams',
                   value: stats?.orgsTotal ?? 0,
                   sub: `${stats?.documentsSharedPublic ?? 0} public share links`,
                 },
                 {
-                  label: 'Active Sessions',
+                  label: 'Active sessions',
                   value: stats?.activeSessions ?? 0,
                   sub: `${stats?.commentsTotal ?? 0} comments · ${stats?.snapshotsTotal ?? 0} snapshots`,
                 },
               ].map((kpi) => (
                 <div key={kpi.label} className="px-5 py-4">
-                  <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-tertiary">
+                  <p className="text-[12px] font-medium text-ink-tertiary">
                     {kpi.label}
                   </p>
-                  <p className="mt-1.5 font-display text-[28px] font-bold leading-none tabular-nums text-ink">
+                  <p className="mt-1.5 font-display text-[26px] font-semibold leading-none tabular-nums text-ink">
                     {kpi.value}
                   </p>
                   <p className="mt-2 text-[12px] text-ink-secondary">{kpi.sub}</p>
@@ -485,7 +485,7 @@ export function AdminPage() {
                   <li className="flex items-center justify-between py-2.5">
                     <span className="inline-flex items-center gap-2 text-ink-secondary">
                       <Database className="h-3.5 w-3.5 text-ink-tertiary" />
-                      Cloudflare D1 Database
+                      Primary database
                     </span>
                     <Badge variant={services?.database === 'ok' ? 'success' : 'danger'}>
                       <CheckCircle2 className="mr-1 h-3 w-3" />
@@ -495,35 +495,35 @@ export function AdminPage() {
                   <li className="flex items-center justify-between py-2.5">
                     <span className="inline-flex items-center gap-2 text-ink-secondary">
                       <FileText className="h-3.5 w-3.5 text-ink-tertiary" />
-                      CollabRoom Durable Objects (SQLite)
+                      Realtime rooms
                     </span>
                     <Badge variant="success">Operational</Badge>
                   </li>
                   <li className="flex items-center justify-between py-2.5">
                     <span className="inline-flex items-center gap-2 text-ink-secondary">
                       <HardDrive className="h-3.5 w-3.5 text-ink-tertiary" />
-                      Media Storage (Cloudflare R2)
+                      Media storage
                     </span>
                     <Badge variant={services?.r2MediaBound ? 'success' : 'neutral'}>
-                      {services?.r2MediaBound ? 'R2 Bound' : 'Inline Fallback ($0)'}
+                      {services?.r2MediaBound ? 'R2 bucket' : 'Inline storage'}
                     </Badge>
                   </li>
                   <li className="flex items-center justify-between py-2.5">
                     <span className="inline-flex items-center gap-2 text-ink-secondary">
                       <ShieldCheck className="h-3.5 w-3.5 text-ink-tertiary" />
-                      Google OAuth 2.0
+                      Google OAuth
                     </span>
                     <Badge variant={services?.googleOAuthConfigured ? 'success' : 'neutral'}>
-                      {services?.googleOAuthConfigured ? 'Configured' : 'Not Configured'}
+                      {services?.googleOAuthConfigured ? 'Enabled' : 'Disabled'}
                     </Badge>
                   </li>
                   <li className="flex items-center justify-between py-2.5">
                     <span className="inline-flex items-center gap-2 text-ink-secondary">
                       <Mail className="h-3.5 w-3.5 text-ink-tertiary" />
-                      Transactional Email (Resend)
+                      Transactional email
                     </span>
-                    <Badge variant={services?.mailerConfigured ? 'success' : 'warning'}>
-                      {services?.mailerConfigured ? 'Live SMTP/API' : 'Local Dev Preview'}
+                    <Badge variant={services?.mailerConfigured ? 'success' : 'neutral'}>
+                      {services?.mailerConfigured ? 'Configured' : 'In-app code'}
                     </Badge>
                   </li>
                 </ul>
@@ -576,13 +576,13 @@ export function AdminPage() {
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[760px] text-left text-[13px]">
-                  <thead className="border-b border-border bg-canvas/60 font-mono text-[11px] uppercase tracking-[0.04em] text-ink-tertiary">
+                  <thead className="border-b border-border bg-canvas/60 text-[12px] font-medium text-ink-tertiary">
                     <tr>
-                      <th className="px-4 py-2.5 font-semibold">User</th>
-                      <th className="px-4 py-2.5 font-semibold">Status & Role</th>
-                      <th className="px-4 py-2.5 font-semibold">Usage</th>
-                      <th className="px-4 py-2.5 font-semibold">Joined</th>
-                      <th className="px-4 py-2.5 text-right font-semibold">Actions</th>
+                      <th className="px-4 py-2.5 font-medium">User</th>
+                      <th className="px-4 py-2.5 font-medium">Status & role</th>
+                      <th className="px-4 py-2.5 font-medium">Usage</th>
+                      <th className="px-4 py-2.5 font-medium">Joined</th>
+                      <th className="px-4 py-2.5 text-right font-medium">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
@@ -776,13 +776,13 @@ export function AdminPage() {
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[780px] text-left text-[13px]">
-                    <thead className="border-b border-border bg-canvas/60 font-mono text-[11px] uppercase tracking-[0.04em] text-ink-tertiary">
+                    <thead className="border-b border-border bg-canvas/60 text-[12px] font-medium text-ink-tertiary">
                       <tr>
-                        <th className="px-4 py-2.5 font-semibold">Document</th>
-                        <th className="px-4 py-2.5 font-semibold">Owner & Team</th>
-                        <th className="px-4 py-2.5 font-semibold">Share Policy</th>
-                        <th className="px-4 py-2.5 font-semibold">Updated</th>
-                        <th className="px-4 py-2.5 text-right font-semibold">Moderation</th>
+                        <th className="px-4 py-2.5 font-medium">Document</th>
+                        <th className="px-4 py-2.5 font-medium">Owner & team</th>
+                        <th className="px-4 py-2.5 font-medium">Share policy</th>
+                        <th className="px-4 py-2.5 font-medium">Updated</th>
+                        <th className="px-4 py-2.5 text-right font-medium">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
@@ -911,13 +911,13 @@ export function AdminPage() {
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[680px] text-left text-[13px]">
-                    <thead className="border-b border-border bg-canvas/60 font-mono text-[11px] uppercase tracking-[0.04em] text-ink-tertiary">
+                    <thead className="border-b border-border bg-canvas/60 text-[12px] font-medium text-ink-tertiary">
                       <tr>
-                        <th className="px-4 py-2.5 font-semibold">Team</th>
-                        <th className="px-4 py-2.5 font-semibold">Owner</th>
-                        <th className="px-4 py-2.5 font-semibold">Members & Files</th>
-                        <th className="px-4 py-2.5 font-semibold">Created</th>
-                        <th className="px-4 py-2.5 text-right font-semibold">Action</th>
+                        <th className="px-4 py-2.5 font-medium">Team</th>
+                        <th className="px-4 py-2.5 font-medium">Owner</th>
+                        <th className="px-4 py-2.5 font-medium">Members & files</th>
+                        <th className="px-4 py-2.5 font-medium">Created</th>
+                        <th className="px-4 py-2.5 text-right font-medium">Action</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">

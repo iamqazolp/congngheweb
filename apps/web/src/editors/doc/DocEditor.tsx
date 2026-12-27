@@ -900,7 +900,7 @@ function DocEditorInner({ ydoc, provider, role, documentTitle, onExportRef }: Do
             className="absolute inset-y-0 left-0 z-20 flex w-60 shrink-0 flex-col border-r border-border bg-surface lg:static"
           >
             <div className="flex items-center justify-between border-b border-border px-3.5 py-2.5">
-              <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-secondary">
+              <span className="text-[12px] font-medium text-ink-secondary">
                 Outline
               </span>
               <button

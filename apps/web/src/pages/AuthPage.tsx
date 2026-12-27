@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   ExternalLink,
   FileText,
-  KeyRound,
   Layers,
   MailCheck,
   PenTool,
@@ -38,20 +37,20 @@ const CAPABILITIES = [
   {
     icon: FileText,
     color: 'text-doc',
-    title: 'Collaborative Documents',
-    detail: 'TipTap rich prose with live CRDT cursors, offline persistence, and clean exports.',
+    title: 'Collaborative documents',
+    detail: 'Rich prose editing with live cursors, offline editing, and Word, Markdown, or PDF export',
   },
   {
     icon: Presentation,
     color: 'text-pptx',
-    title: '16:9 Slide Decks',
-    detail: 'Multi-user stage editing, fullscreen present mode, and native .pptx export.',
+    title: '16:9 slide decks',
+    detail: 'Multi-user stage editing, speaker notes, fullscreen present mode, and .pptx export',
   },
   {
     icon: PenTool,
     color: 'text-whiteboard',
-    title: 'Infinite Whiteboards',
-    detail: 'Shapes, sticky notes, arrows, freehand pen, eraser, and crisp SVG/PNG downloads.',
+    title: 'Infinite whiteboards',
+    detail: 'Shapes, sticky notes, arrows, freehand pen, eraser, and crisp SVG or PNG downloads',
   },
 ];
 
@@ -107,7 +106,6 @@ export function AuthPage({ defaultMode = 'login' }: { defaultMode?: 'login' | 'r
 
   // Auth providers availability
   const [googleEnabled, setGoogleEnabled] = useState(false);
-  const [googleHint, setGoogleHint] = useState<string | null>(null);
 
   // Login fields
   const [emailOrUsername, setEmailOrUsername] = useState('');
@@ -161,7 +159,6 @@ export function AuthPage({ defaultMode = 'login' }: { defaultMode?: 'login' | 'r
     setMode(next);
     setFieldErrors({});
     setFormError(null);
-    setGoogleHint(null);
     if (next !== 'verify') {
       setVerifyNotice(null);
     }
@@ -311,12 +308,7 @@ export function AuthPage({ defaultMode = 'login' }: { defaultMode?: 'login' | 'r
 
   const handleGoogleContinue = () => {
     setFormError(null);
-    if (!googleEnabled) {
-      setGoogleHint(
-        'Google OAuth is ready on the server — set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in Wrangler secrets or .dev.vars to activate live Google sign-in.',
-      );
-      return;
-    }
+    if (!googleEnabled) return;
     window.location.href = `/api/auth/google?redirect=${encodeURIComponent(redirectTo)}`;
   };
 
@@ -408,41 +400,41 @@ export function AuthPage({ defaultMode = 'login' }: { defaultMode?: 'login' | 'r
       <section className="flex flex-col justify-between border-b border-border bg-surface px-6 py-10 sm:px-10 lg:col-span-6 lg:border-b-0 lg:border-r lg:px-14 lg:py-14">
         <div className="flex items-center gap-2.5">
           <Layers className="h-5 w-5 text-brand" strokeWidth={1.75} />
-          <span className="font-display text-[19px] font-bold tracking-tight text-ink">
+          <span className="font-display text-[18px] font-semibold tracking-tight text-ink">
             CollabStudio
           </span>
         </div>
 
         <div className="my-10 max-w-lg lg:my-0">
-          <h1 className="font-display text-[32px] font-bold leading-[1.12] tracking-[-0.025em] text-ink sm:text-[40px]">
-            One studio for docs, decks, and whiteboards.
+          <h1 className="font-display text-[32px] font-semibold leading-[1.14] tracking-[-0.02em] text-ink sm:text-[38px]">
+            One studio for docs, decks, and whiteboards
           </h1>
           <p className="mt-4 text-[15px] leading-relaxed text-ink-secondary">
-            Real-time, local-first collaboration built on CRDT sync, team workspaces, granular
-            permissions, and version snapshots — with zero data loss when you go offline.
+            Real-time collaboration with team workspaces, role-based sharing, and version
+            snapshots. Your edits stay saved locally even when you go offline.
           </p>
 
           <ul className="mt-10 divide-y divide-border border-t border-border">
             {CAPABILITIES.map(({ icon: Icon, color, title, detail }) => (
               <li key={title} className="flex items-start gap-3.5 py-4">
-                <Icon className={cn('mt-0.5 h-5 w-5 shrink-0', color)} strokeWidth={1.75} />
+                <Icon className={cn('mt-0.5 h-4 w-4 shrink-0', color)} strokeWidth={1.75} />
                 <div>
-                  <p className="text-[14px] font-semibold text-ink">{title}</p>
-                  <p className="mt-0.5 text-[14px] text-ink-secondary">{detail}</p>
+                  <p className="text-[14px] font-medium text-ink">{title}</p>
+                  <p className="mt-0.5 text-[13.5px] text-ink-secondary">{detail}</p>
                 </div>
               </li>
             ))}
           </ul>
         </div>
 
-        <p className="font-mono text-[11px] uppercase tracking-[0.04em] text-ink-tertiary">
-          Local-first · Yjs CRDT · Team Workspaces · Granular RBAC
+        <p className="text-[12.5px] text-ink-tertiary">
+          Works offline and syncs automatically when you reconnect
         </p>
       </section>
 
       {/* Right form panel */}
       <main className="flex items-center justify-center px-6 py-12 sm:px-10 lg:col-span-6 lg:px-14">
-        <div className="w-full max-w-md rounded-lg border border-border bg-surface p-6 shadow-sm sm:p-8">
+        <div className="w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-sm sm:p-8">
           {mode === 'verify' ? (
             <>
               <button
@@ -602,17 +594,11 @@ export function AuthPage({ defaultMode = 'login' }: { defaultMode?: 'login' | 'r
               ) : mode === 'forgot' ? (
                 <>
                   <div className="mb-6">
-                    <div className="mb-2 inline-flex items-center gap-1.5 text-brand">
-                      <KeyRound className="h-4 w-4" strokeWidth={1.75} />
-                      <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.04em]">
-                        Password Recovery
-                      </span>
-                    </div>
-                    <h2 className="font-display text-[24px] font-bold tracking-[-0.02em] text-ink">
+                    <h2 className="font-display text-[22px] font-semibold tracking-[-0.015em] text-ink">
                       Forgot your password?
                     </h2>
                     <p className="mt-1.5 text-[14px] text-ink-secondary">
-                      Enter your account email and we will send a 6-digit reset code.
+                      Enter your account email and we will send a 6-digit reset code
                     </p>
                   </div>
 
@@ -650,21 +636,19 @@ export function AuthPage({ defaultMode = 'login' }: { defaultMode?: 'login' | 'r
               ) : (
                 <>
                   <div className="mb-5">
-                    <h2 className="font-display text-[24px] font-bold tracking-[-0.02em] text-ink">
+                    <h2 className="font-display text-[22px] font-semibold tracking-[-0.015em] text-ink">
                       Enter reset code
                     </h2>
                     <p className="mt-1.5 text-[14px] text-ink-secondary">
-                      Check <span className="font-medium text-ink">{forgotEmail}</span> for your
-                      6-digit code and choose a new password.
+                      Enter the 6-digit code for <span className="font-medium text-ink">{forgotEmail}</span> and choose a new password
                     </p>
                   </div>
 
                   {devResetHint && (
-                    <div className="mb-5 rounded-md border border-border bg-brand-soft px-3.5 py-3 text-[13px] text-ink">
-                      <p className="font-semibold text-brand">Local mail preview</p>
-                      <p className="mt-1 text-ink-secondary">
-                        Reset code:{' '}
-                        <span className="font-mono font-bold text-ink">{devResetHint.code}</span>
+                    <div className="mb-5 rounded-md border border-border bg-canvas px-3.5 py-3 text-[13px] text-ink">
+                      <p className="font-medium text-ink-secondary">Your 6-digit reset code</p>
+                      <p className="mt-1 font-mono text-[16px] font-semibold tracking-wider text-ink tabular-nums">
+                        {devResetHint.code}
                       </p>
                     </div>
                   )}
@@ -723,22 +707,22 @@ export function AuthPage({ defaultMode = 'login' }: { defaultMode?: 'login' | 'r
           ) : (
             <>
               <div className="mb-6">
-                <h2 className="font-display text-[24px] font-bold tracking-[-0.02em] text-ink">
+                <h2 className="font-display text-[22px] font-semibold tracking-[-0.015em] text-ink">
                   {mode === 'login' ? 'Sign in to your workspace' : 'Create your account'}
                 </h2>
                 <p className="mt-1.5 text-[14px] text-ink-secondary">
                   {shareNote
-                    ? 'Sign in, register, or continue as a guest to open the shared file.'
+                    ? 'Sign in, create an account, or continue as a guest to open this file'
                     : mode === 'login'
-                      ? 'Access your documents, slide decks, whiteboards, and teams.'
-                      : 'Sign up with Gmail or email and verify your account.'}
+                      ? 'Documents, slide decks, whiteboards, and team workspaces'
+                      : 'Sign up with email to save files and collaborate with your team'}
                 </p>
               </div>
 
               <div
                 role="tablist"
                 aria-label="Authentication mode"
-                className="mb-5 grid grid-cols-2 rounded-md bg-muted p-1"
+                className="mb-6 grid grid-cols-2 rounded-lg bg-muted p-1"
               >
                 <button
                   type="button"
@@ -746,7 +730,7 @@ export function AuthPage({ defaultMode = 'login' }: { defaultMode?: 'login' | 'r
                   aria-selected={mode === 'login'}
                   onClick={() => switchMode('login')}
                   className={cn(
-                    'cursor-pointer rounded-sm py-2 text-[13px] font-medium transition-colors',
+                    'cursor-pointer rounded-md py-2 text-[13px] font-medium transition-colors',
                     mode === 'login'
                       ? 'bg-surface text-ink shadow-sm'
                       : 'text-ink-secondary hover:text-ink',
@@ -760,7 +744,7 @@ export function AuthPage({ defaultMode = 'login' }: { defaultMode?: 'login' | 'r
                   aria-selected={mode === 'register'}
                   onClick={() => switchMode('register')}
                   className={cn(
-                    'cursor-pointer rounded-sm py-2 text-[13px] font-medium transition-colors',
+                    'cursor-pointer rounded-md py-2 text-[13px] font-medium transition-colors',
                     mode === 'register'
                       ? 'bg-surface text-ink shadow-sm'
                       : 'text-ink-secondary hover:text-ink',
@@ -776,15 +760,6 @@ export function AuthPage({ defaultMode = 'login' }: { defaultMode?: 'login' | 'r
                   className="mb-4 rounded-sm bg-danger-soft px-3.5 py-2.5 text-[13px] font-medium text-danger"
                 >
                   {formError}
-                </div>
-              )}
-
-              {googleHint && (
-                <div
-                  role="status"
-                  className="mb-4 rounded-sm bg-warning-soft px-3.5 py-2.5 text-[12px] text-warning"
-                >
-                  {googleHint}
                 </div>
               )}
 
@@ -889,37 +864,37 @@ export function AuthPage({ defaultMode = 'login' }: { defaultMode?: 'login' | 'r
                 </form>
               )}
 
-              {/* Divider + Google OAuth & Guest Mode */}
+              {/* Divider + alternative sign-in options */}
               <div className="my-5 flex items-center gap-3">
                 <div className="h-px flex-1 bg-border" />
-                <span className="font-mono text-[11px] uppercase tracking-[0.04em] text-ink-tertiary">
-                  or continue with
-                </span>
+                <span className="text-[12px] text-ink-tertiary">or</span>
                 <div className="h-px flex-1 bg-border" />
               </div>
 
               <div className="flex flex-col gap-2.5">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="md"
-                  className="w-full"
-                  onClick={handleGoogleContinue}
-                >
-                  <GoogleMark />
-                  <span>Continue with Google</span>
-                </Button>
+                {googleEnabled && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="md"
+                    className="w-full"
+                    onClick={handleGoogleContinue}
+                  >
+                    <GoogleMark />
+                    <span>Continue with Google</span>
+                  </Button>
+                )}
 
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="outline"
                   size="md"
                   loading={guestSubmitting}
-                  className="w-full border border-border"
+                  className="w-full text-ink-secondary hover:text-ink"
                   onClick={handleGuestContinue}
                 >
                   <UserRound className="h-4 w-4 text-ink-secondary" strokeWidth={1.75} />
-                  <span>Continue as Guest (No account)</span>
+                  <span>Continue as guest</span>
                 </Button>
               </div>
             </>

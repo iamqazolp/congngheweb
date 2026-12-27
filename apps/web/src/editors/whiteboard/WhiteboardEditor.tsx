@@ -1976,7 +1976,7 @@ function WhiteboardEditorInner({
           className="absolute right-4 top-16 z-20 w-56 rounded-[10px] border border-border bg-surface p-3.5 shadow-md"
         >
           <div className="flex items-center justify-between pb-2.5">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-secondary">
+            <span className="text-[12px] font-medium capitalize text-ink-secondary">
               {selectedElements.length === 1 ? primarySelected?.type : `${selectedElements.length} selected`}
             </span>
             <button
@@ -1992,7 +1992,7 @@ function WhiteboardEditorInner({
 
           {/* Fill Swatches */}
           <div className="border-t border-border py-2.5">
-            <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-tertiary">
+            <span className="mb-1.5 block text-[12px] font-medium text-ink-tertiary">
               Fill
             </span>
             <div className="grid grid-cols-6 gap-1.5">
@@ -2005,8 +2005,8 @@ function WhiteboardEditorInner({
                     aria-label={swatch === 'transparent' ? 'No fill' : `Fill ${swatch}`}
                     onClick={() => updateSelectedElements((el) => ({ ...el, fill: swatch }))}
                     className={cn(
-                      'h-6 w-6 rounded-[4px] border transition-transform hover:scale-105',
-                      isSelected ? 'border-brand ring-1 ring-brand' : 'border-border-strong',
+                      'h-6 w-6 rounded-[4px] border transition-colors',
+                      isSelected ? 'border-brand ring-1 ring-brand' : 'border-border-strong hover:border-ink-tertiary',
                     )}
                     style={{
                       backgroundColor: swatch === 'transparent' ? '#FFFFFF' : swatch,
@@ -2023,7 +2023,7 @@ function WhiteboardEditorInner({
 
           {/* Stroke Swatches */}
           <div className="border-t border-border py-2.5">
-            <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-tertiary">
+            <span className="mb-1.5 block text-[12px] font-medium text-ink-tertiary">
               Stroke
             </span>
             <div className="flex flex-wrap gap-1.5">
@@ -2036,8 +2036,8 @@ function WhiteboardEditorInner({
                     aria-label={`Stroke ${swatch}`}
                     onClick={() => updateSelectedElements((el) => ({ ...el, stroke: swatch }))}
                     className={cn(
-                      'h-6 w-6 rounded-[4px] border transition-transform hover:scale-105',
-                      isSelected ? 'border-brand ring-1 ring-brand' : 'border-border',
+                      'h-6 w-6 rounded-[4px] border transition-colors',
+                      isSelected ? 'border-brand ring-1 ring-brand' : 'border-border hover:border-ink-tertiary',
                     )}
                     style={{ backgroundColor: swatch }}
                   />
@@ -2048,7 +2048,7 @@ function WhiteboardEditorInner({
 
           {/* Stroke Width */}
           <div className="border-t border-border py-2.5">
-            <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-tertiary">
+            <span className="mb-1.5 block text-[12px] font-medium text-ink-tertiary">
               Width
             </span>
             <div className="grid grid-cols-4 gap-1">
@@ -2076,7 +2076,7 @@ function WhiteboardEditorInner({
           {/* Opacity */}
           <div className="border-t border-border py-2.5">
             <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-tertiary">
+              <span className="text-[12px] font-medium text-ink-tertiary">
                 Opacity
               </span>
               <span className="font-mono text-[11px] tabular-nums text-ink-secondary">
@@ -2100,8 +2100,8 @@ function WhiteboardEditorInner({
           {/* Font Size */}
           {supportsTextProps && (
             <div className="border-t border-border py-2.5">
-              <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-tertiary">
-                Text Size
+              <span className="mb-1.5 block text-[12px] font-medium text-ink-tertiary">
+                Text size
               </span>
               <div className="grid grid-cols-3 gap-1">
                 {FONT_SIZES.map((sz) => {

@@ -115,7 +115,7 @@ export function InspectorPanel({
         {/* Background */}
         <section className="px-4 py-4">
           <div className="mb-2.5 flex items-center justify-between">
-            <span className="text-[11px] font-semibold tracking-wide text-ink-tertiary uppercase">
+            <span className="text-[12px] font-medium text-ink-tertiary">
               Background
             </span>
             <label className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[11px] text-ink-secondary tabular-nums">
@@ -142,7 +142,7 @@ export function InspectorPanel({
         {/* Studio Themes */}
         <section className="border-t border-border px-4 py-4">
           <div className="mb-2.5 flex items-center justify-between">
-            <span className="text-[11px] font-semibold tracking-wide text-ink-tertiary uppercase">
+            <span className="text-[12px] font-medium text-ink-tertiary">
               Studio Themes
             </span>
           </div>
@@ -199,7 +199,7 @@ export function InspectorPanel({
 
         {/* Layout switcher */}
         <section className="border-t border-border px-4 py-4">
-          <div className="mb-2.5 text-[11px] font-semibold tracking-wide text-ink-tertiary uppercase">
+          <div className="mb-2.5 text-[12px] font-medium text-ink-tertiary">
             Quick Layout
           </div>
           <div className="grid grid-cols-2 gap-1.5">
@@ -289,7 +289,7 @@ export function InspectorPanel({
       {/* Typography */}
       {hasTypography && (
         <section className="px-4 py-4">
-          <div className="mb-2.5 text-[11px] font-semibold tracking-wide text-ink-tertiary uppercase">
+          <div className="mb-2.5 text-[12px] font-medium text-ink-tertiary">
             Typography
           </div>
 
@@ -440,7 +440,7 @@ export function InspectorPanel({
 
       {/* Appearance */}
       <section className="border-t border-border px-4 py-4">
-        <div className="mb-2.5 text-[11px] font-semibold tracking-wide text-ink-tertiary uppercase">
+        <div className="mb-2.5 text-[12px] font-medium text-ink-tertiary">
           Appearance
         </div>
 
@@ -581,7 +581,7 @@ export function InspectorPanel({
 
       {/* Position & Size */}
       <section className="border-t border-border px-4 py-4">
-        <div className="mb-2.5 text-[11px] font-semibold tracking-wide text-ink-tertiary uppercase">
+        <div className="mb-2.5 text-[12px] font-medium text-ink-tertiary">
           Position & Size
         </div>
         <div className="grid grid-cols-2 gap-2">
