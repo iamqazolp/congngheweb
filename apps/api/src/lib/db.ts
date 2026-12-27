@@ -18,6 +18,7 @@ import {
   type Role,
   type RoomEvent,
   type ShareMode,
+  type SystemRole,
   type UserPublic,
   type UserStats,
   type UserSummary,
@@ -42,6 +43,8 @@ export interface UserRow {
   is_guest?: number;
   auth_provider?: AuthProvider;
   google_sub?: string | null;
+  system_role?: SystemRole;
+  is_suspended?: number;
   created_at: number;
   updated_at: number;
 }
@@ -217,6 +220,8 @@ export function mapUserPublic(row: UserRow): UserPublic {
     emailVerified: Boolean(row.email_verified),
     isGuest: Boolean(row.is_guest),
     authProvider: (row.auth_provider as AuthProvider | undefined) ?? 'local',
+    systemRole: (row.system_role as SystemRole | undefined) ?? 'user',
+    isSuspended: Boolean(row.is_suspended),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

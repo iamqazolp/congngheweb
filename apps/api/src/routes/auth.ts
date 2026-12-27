@@ -164,6 +164,25 @@ async function allocateUniqueUsername(db: D1Database, base: string): Promise<str
   return `user_${generateId().slice(0, 8)}`;
 }
 
+async function resolveInitialSystemRole(
+  db: D1Database,
+  env: AppContextEnv['Bindings'],
+  email: string,
+): Promise<'admin' | 'user'> {
+  const normalized = email.trim().toLowerCase();
+  const configured = (env.ADMIN_EMAILS ?? '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  if (configured.includes(normalized)) {
+    return 'admin';
+  }
+  const existingAdmin = await db
+    .prepare("SELECT id FROM users WHERE system_role = 'admin' AND is_guest = 0 LIMIT 1")
+    .first<{ id: string }>();
+  return existingAdmin ? 'user' : 'admin';
+}
+
 export const authRoutes = new Hono<AppContextEnv>();
 
 authRoutes.get('/providers', (c) => {
@@ -198,12 +217,13 @@ authRoutes.post('/register', async (c) => {
   const now = Date.now();
   const { hash, salt } = await hashPassword(password);
   const chosenColor = avatarColor ?? pickAvatarColor(normalizedUsername || normalizedEmail);
+  const systemRole = await resolveInitialSystemRole(c.env.DB, c.env, normalizedEmail);
 
   await c.env.DB.prepare(
-    `INSERT INTO users (id, email, username, display_name, password_hash, password_salt, avatar_color, bio, email_verified, is_guest, auth_provider, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, 0, 'local', ?, ?)`,
+    `INSERT INTO users (id, email, username, display_name, password_hash, password_salt, avatar_color, bio, email_verified, is_guest, auth_provider, system_role, is_suspended, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, '', 0, 0, 'local', ?, 0, ?, ?)`,
   )
-    .bind(userId, normalizedEmail, username, displayName, hash, salt, chosenColor, now, now)
+    .bind(userId, normalizedEmail, username, displayName, hash, salt, chosenColor, systemRole, now, now)
     .run();
 
   await logActivity(c.env.DB, {
@@ -306,6 +326,13 @@ authRoutes.post('/verify-email', optionalAuth, async (c) => {
     .first<UserRow>();
   if (!updated) {
     return c.json({ error: 'User not found' }, 404);
+  }
+
+  if (updated.is_suspended) {
+    return c.json(
+      { error: 'This account has been suspended by an administrator', code: 'ACCOUNT_SUSPENDED' },
+      403,
+    );
   }
 
   const { token: sessionToken } = await createSessionForUser(
@@ -548,14 +575,15 @@ authRoutes.post('/upgrade-guest', requireAuth, async (c) => {
 
   const { hash, salt } = await hashPassword(password);
   const now = Date.now();
+  const systemRole = await resolveInitialSystemRole(c.env.DB, c.env, normalizedEmail);
 
   await c.env.DB.batch([
     c.env.DB.prepare(
       `UPDATE users
        SET email = ?, username = ?, display_name = ?, password_hash = ?, password_salt = ?,
-           is_guest = 0, email_verified = 0, auth_provider = 'local', updated_at = ?
+           is_guest = 0, email_verified = 0, auth_provider = 'local', system_role = ?, updated_at = ?
        WHERE id = ?`,
-    ).bind(normalizedEmail, username, displayName, hash, salt, now, user.id),
+    ).bind(normalizedEmail, username, displayName, hash, salt, systemRole, now, user.id),
     c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
   ]);
   clearSessionCookie(c);
@@ -710,6 +738,9 @@ authRoutes.get('/google/callback', async (c) => {
     .first<UserRow>();
 
   if (userRow) {
+    if (userRow.is_suspended) {
+      return failRedirect('This account has been suspended by an administrator.');
+    }
     await c.env.DB.prepare(
       `UPDATE users
        SET google_sub = COALESCE(google_sub, ?),
@@ -727,12 +758,13 @@ authRoutes.get('/google/callback', async (c) => {
     const username = await allocateUniqueUsername(c.env.DB, baseUsername);
     const chosenColor = pickAvatarColor(normalizedEmail);
     const { hash, salt } = await hashPassword(generateSessionToken());
+    const systemRole = await resolveInitialSystemRole(c.env.DB, c.env, normalizedEmail);
 
     await c.env.DB.prepare(
-      `INSERT INTO users (id, email, username, display_name, password_hash, password_salt, avatar_color, bio, email_verified, is_guest, auth_provider, google_sub, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, '', 1, 0, 'google', ?, ?, ?)`,
+      `INSERT INTO users (id, email, username, display_name, password_hash, password_salt, avatar_color, bio, email_verified, is_guest, auth_provider, google_sub, system_role, is_suspended, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, '', 1, 0, 'google', ?, ?, 0, ?, ?)`,
     )
-      .bind(userId, normalizedEmail, username, displayName, hash, salt, chosenColor, profile.sub, now, now)
+      .bind(userId, normalizedEmail, username, displayName, hash, salt, chosenColor, profile.sub, systemRole, now, now)
       .run();
 
     await logActivity(c.env.DB, {
@@ -772,6 +804,13 @@ authRoutes.post('/login', async (c) => {
 
   if (!userRow) {
     return c.json({ error: 'Invalid credentials', code: 'INVALID_CREDENTIALS' }, 401);
+  }
+
+  if (userRow.is_suspended) {
+    return c.json(
+      { error: 'This account has been suspended by an administrator', code: 'ACCOUNT_SUSPENDED' },
+      403,
+    );
   }
 
   const valid = await verifyPassword(password, userRow.password_hash, userRow.password_salt);

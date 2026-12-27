@@ -29,6 +29,9 @@ export type AuthProvider = z.infer<typeof AuthProviderSchema>;
 export const OrgRoleSchema = z.enum(['owner', 'admin', 'member']);
 export type OrgRole = z.infer<typeof OrgRoleSchema>;
 
+export const SystemRoleSchema = z.enum(['user', 'admin']);
+export type SystemRole = z.infer<typeof SystemRoleSchema>;
+
 export const AVATAR_COLORS = [
   '#1D4ED8', // Cobalt
   '#0F766E', // Teal
@@ -63,6 +66,8 @@ export const UserPublicSchema = z.object({
   emailVerified: z.boolean().default(false),
   isGuest: z.boolean().default(false),
   authProvider: AuthProviderSchema.default('local'),
+  systemRole: SystemRoleSchema.default('user'),
+  isSuspended: z.boolean().default(false),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
@@ -540,4 +545,109 @@ export interface ApiErrorPayload {
   error: string;
   code?: string;
   details?: unknown;
+}
+
+// ---------------------------------------------------------------------------
+// System Admin Types & Schemas
+// ---------------------------------------------------------------------------
+
+export const AdminUpdateUserRequestSchema = z
+  .object({
+    systemRole: SystemRoleSchema.optional(),
+    isSuspended: z.boolean().optional(),
+    emailVerified: z.boolean().optional(),
+  })
+  .refine(
+    (d) =>
+      d.systemRole !== undefined ||
+      d.isSuspended !== undefined ||
+      d.emailVerified !== undefined,
+    { message: 'At least one field must be provided' },
+  );
+export type AdminUpdateUserRequest = z.infer<typeof AdminUpdateUserRequestSchema>;
+
+export interface AdminOverviewStats {
+  usersTotal: number;
+  usersRegistered: number;
+  usersGuests: number;
+  usersAdmins: number;
+  usersVerified: number;
+  usersSuspended: number;
+  orgsTotal: number;
+  documentsTotal: number;
+  documentsDoc: number;
+  documentsPptx: number;
+  documentsWhiteboard: number;
+  documentsSharedPublic: number;
+  documentsTrashed: number;
+  activeSessions: number;
+  commentsTotal: number;
+  snapshotsTotal: number;
+}
+
+export interface AdminServiceHealth {
+  database: 'ok' | 'error';
+  durableObjects: 'ok';
+  r2MediaBound: boolean;
+  googleOAuthConfigured: boolean;
+  mailerConfigured: boolean;
+}
+
+export interface AdminOverviewResponse {
+  stats: AdminOverviewStats;
+  services: AdminServiceHealth;
+  timestamp: number;
+}
+
+export interface AdminUserRecord extends UserPublic {
+  ownedDocumentsCount: number;
+  activeSessionsCount: number;
+  orgCount: number;
+}
+
+export interface AdminDocumentRecord {
+  id: string;
+  title: string;
+  type: DocumentType;
+  ownerId: string;
+  ownerName: string;
+  ownerUsername: string;
+  orgId: string | null;
+  orgName: string | null;
+  shareMode: ShareMode;
+  shareHasPassword: boolean;
+  shareExpiresAt: number | null;
+  deletedAt: number | null;
+  collaboratorCount: number;
+  commentCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AdminOrgRecord {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  avatarColor: string;
+  ownerId: string;
+  ownerName: string;
+  ownerUsername: string;
+  memberCount: number;
+  documentCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AdminAuditLogRecord {
+  id: string;
+  userId: string;
+  userName: string;
+  userUsername: string;
+  userAvatarColor: string;
+  documentId: string | null;
+  documentTitle: string | null;
+  action: string;
+  metadata: Record<string, unknown>;
+  createdAt: number;
 }

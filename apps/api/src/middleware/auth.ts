@@ -77,6 +77,11 @@ export async function resolveSessionUser(
     return null;
   }
 
+  if (row.is_suspended) {
+    await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(row.id).run();
+    return null;
+  }
+
   // Update last_seen_at at most once per minute to keep D1 writes minimal
   const lastSeen = (row as SessionUserRow & { session_last_seen_at?: number | null }).session_last_seen_at ?? 0;
   if (now - lastSeen > 60_000) {
@@ -119,8 +124,35 @@ export const requireAuth: MiddlewareHandler<AppContextEnv> = async (c, next) => 
   if (!resolved) {
     throw new HTTPException(401, { message: 'Session expired or invalid' });
   }
+  if (resolved.user.isSuspended) {
+    throw new HTTPException(403, { message: 'Account has been suspended' });
+  }
   if (!resolved.user.isGuest && !resolved.user.emailVerified) {
     throw new HTTPException(403, { message: 'Please verify your email address before continuing' });
+  }
+  c.set('user', resolved.user);
+  c.set('sessionId', resolved.sessionId);
+  c.set('sessionToken', token);
+  await next();
+};
+
+export const requireAdmin: MiddlewareHandler<AppContextEnv> = async (c, next) => {
+  const token = extractAuthToken(c);
+  if (!token) {
+    throw new HTTPException(401, { message: 'Authentication required' });
+  }
+  const resolved = await resolveSessionUser(c.env.DB, token);
+  if (!resolved) {
+    throw new HTTPException(401, { message: 'Session expired or invalid' });
+  }
+  if (resolved.user.isSuspended) {
+    throw new HTTPException(403, { message: 'Account has been suspended' });
+  }
+  if (!resolved.user.isGuest && !resolved.user.emailVerified) {
+    throw new HTTPException(403, { message: 'Please verify your email address before continuing' });
+  }
+  if (resolved.user.systemRole !== 'admin') {
+    throw new HTTPException(403, { message: 'Administrator access required' });
   }
   c.set('user', resolved.user);
   c.set('sessionId', resolved.sessionId);

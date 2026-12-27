@@ -9,6 +9,7 @@ export interface Env {
   RESEND_API_KEY?: string;
   MAIL_FROM?: string;
   APP_BASE_URL?: string;
+  ADMIN_EMAILS?: string;
 }
 
 export interface AppVariables {
