@@ -4,11 +4,15 @@ import {
   Activity,
   ArrowLeft,
   Ban,
+  Building2,
   CheckCircle2,
   Database,
+  ExternalLink,
   FileText,
   FolderKanban,
   HardDrive,
+  Link2Off,
+  Lock,
   LogOut,
   Mail,
   MailCheck,
@@ -20,7 +24,12 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
-import type { AdminOverviewResponse, AdminUserRecord } from '@collabstudio/shared';
+import type {
+  AdminDocumentRecord,
+  AdminOrgRecord,
+  AdminOverviewResponse,
+  AdminUserRecord,
+} from '@collabstudio/shared';
 import { api } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
 import { Avatar } from '@/components/ui/Avatar';
@@ -32,6 +41,15 @@ import { cn, formatRelativeTime } from '@/lib/utils';
 
 type AdminTab = 'overview' | 'users' | 'content' | 'audit';
 type UserFilter = 'all' | 'admin' | 'guest' | 'unverified' | 'suspended';
+type DocFilter = 'all' | 'doc' | 'pptx' | 'whiteboard' | 'shared';
+
+const DOC_FILTERS: Array<{ id: DocFilter; label: string }> = [
+  { id: 'all', label: 'All files' },
+  { id: 'doc', label: 'Docs' },
+  { id: 'pptx', label: 'Slides' },
+  { id: 'whiteboard', label: 'Whiteboards' },
+  { id: 'shared', label: 'Public Links' },
+];
 
 const TABS: Array<{ id: AdminTab; label: string; icon: typeof ShieldCheck }> = [
   { id: 'overview', label: 'Overview', icon: ShieldCheck },
@@ -63,6 +81,17 @@ export function AdminPage() {
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [userToDelete, setUserToDelete] = useState<AdminUserRecord | null>(null);
   const [deletingUser, setDeletingUser] = useState(false);
+
+  // Documents & Teams moderation state
+  const [documents, setDocuments] = useState<AdminDocumentRecord[]>([]);
+  const [orgs, setOrgs] = useState<AdminOrgRecord[]>([]);
+  const [loadingContent, setLoadingContent] = useState(false);
+  const [contentQuery, setContentQuery] = useState('');
+  const [docFilter, setDocFilter] = useState<DocFilter>('all');
+  const [busyContentId, setBusyContentId] = useState<string | null>(null);
+  const [docToDelete, setDocToDelete] = useState<AdminDocumentRecord | null>(null);
+  const [orgToDelete, setOrgToDelete] = useState<AdminOrgRecord | null>(null);
+  const [deletingContent, setDeletingContent] = useState(false);
 
   const loadOverview = useCallback(async () => {
     setLoadingOverview(true);
@@ -96,6 +125,31 @@ export function AdminPage() {
     }
   }, [userQuery, userFilter, toast]);
 
+  const loadContent = useCallback(async () => {
+    setLoadingContent(true);
+    try {
+      const q = contentQuery.trim();
+      const [docsRes, orgsRes] = await Promise.all([
+        api.adminListDocuments({
+          q,
+          type: docFilter === 'shared' ? 'all' : docFilter,
+          shareOnly: docFilter === 'shared',
+        }),
+        api.adminListOrgs(q),
+      ]);
+      setDocuments(docsRes.documents ?? []);
+      setOrgs(orgsRes.orgs ?? []);
+    } catch (err) {
+      toast({
+        tone: 'danger',
+        title: 'Could not load documents & teams',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setLoadingContent(false);
+    }
+  }, [contentQuery, docFilter, toast]);
+
   useEffect(() => {
     void loadOverview();
   }, [loadOverview]);
@@ -105,6 +159,12 @@ export function AdminPage() {
     const timer = window.setTimeout(() => void loadUsers(), 160);
     return () => window.clearTimeout(timer);
   }, [activeTab, loadUsers]);
+
+  useEffect(() => {
+    if (activeTab !== 'content') return;
+    const timer = window.setTimeout(() => void loadContent(), 160);
+    return () => window.clearTimeout(timer);
+  }, [activeTab, loadContent]);
 
   const handleUpdateUser = async (
     target: AdminUserRecord,
@@ -166,9 +226,65 @@ export function AdminPage() {
     }
   };
 
+  const handleDisableShare = async (doc: AdminDocumentRecord) => {
+    setBusyContentId(doc.id);
+    try {
+      await api.adminDisableDocumentShare(doc.id);
+      toast({ tone: 'success', title: `Disabled public share link for "${doc.title}"` });
+      await Promise.all([loadContent(), loadOverview()]);
+    } catch (err) {
+      toast({
+        tone: 'danger',
+        title: 'Could not disable share link',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setBusyContentId(null);
+    }
+  };
+
+  const handleConfirmDeleteDoc = async () => {
+    if (!docToDelete) return;
+    setDeletingContent(true);
+    try {
+      await api.adminDeleteDocument(docToDelete.id);
+      toast({ tone: 'info', title: `Deleted "${docToDelete.title}"` });
+      setDocToDelete(null);
+      await Promise.all([loadContent(), loadOverview()]);
+    } catch (err) {
+      toast({
+        tone: 'danger',
+        title: 'Could not delete document',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setDeletingContent(false);
+    }
+  };
+
+  const handleConfirmDeleteOrg = async () => {
+    if (!orgToDelete) return;
+    setDeletingContent(true);
+    try {
+      await api.adminDeleteOrg(orgToDelete.id);
+      toast({ tone: 'info', title: `Deleted team "${orgToDelete.name}"` });
+      setOrgToDelete(null);
+      await Promise.all([loadContent(), loadOverview()]);
+    } catch (err) {
+      toast({
+        tone: 'danger',
+        title: 'Could not delete team',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setDeletingContent(false);
+    }
+  };
+
   const handleRefreshAll = () => {
     void loadOverview();
     if (activeTab === 'users') void loadUsers();
+    if (activeTab === 'content') void loadContent();
   };
 
   const stats = overview?.stats;
@@ -192,7 +308,7 @@ export function AdminPage() {
         <Button
           variant="outline"
           size="sm"
-          loading={loadingOverview || loadingUsers}
+          loading={loadingOverview || loadingUsers || loadingContent}
           leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
           onClick={handleRefreshAll}
         >
@@ -565,9 +681,250 @@ export function AdminPage() {
           </section>
         )}
 
-        {(activeTab === 'content' || activeTab === 'audit') && (
+        {/* Documents & Teams Moderation Tab */}
+        {activeTab === 'content' && (
+          <div className="mt-6 space-y-6">
+            <section className="rounded-lg border border-border bg-surface">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4">
+                <div className="relative w-full max-w-sm">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-ink-tertiary" />
+                  <input
+                    type="search"
+                    value={contentQuery}
+                    onChange={(e) => setContentQuery(e.target.value)}
+                    placeholder="Search document title, owner, or team…"
+                    aria-label="Search documents and teams"
+                    className="h-9 w-full rounded-sm border border-border bg-canvas pl-9 pr-3 text-[13px] text-ink placeholder:text-ink-tertiary focus:border-brand focus:bg-surface focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1">
+                  {DOC_FILTERS.map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setDocFilter(f.id)}
+                      className={cn(
+                        'cursor-pointer rounded-sm px-2.5 py-1.5 text-[12px] font-medium transition-colors',
+                        docFilter === f.id
+                          ? 'bg-brand-soft text-brand'
+                          : 'text-ink-secondary hover:bg-muted hover:text-ink',
+                      )}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {loadingContent ? (
+                <p className="p-6 text-[13.5px] text-ink-secondary">Loading documents…</p>
+              ) : documents.length === 0 ? (
+                <p className="p-8 text-center text-[14px] text-ink-secondary">
+                  No documents match the current filter.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[780px] text-left text-[13px]">
+                    <thead className="border-b border-border bg-canvas/60 font-mono text-[11px] uppercase tracking-[0.04em] text-ink-tertiary">
+                      <tr>
+                        <th className="px-4 py-2.5 font-semibold">Document</th>
+                        <th className="px-4 py-2.5 font-semibold">Owner & Team</th>
+                        <th className="px-4 py-2.5 font-semibold">Share Policy</th>
+                        <th className="px-4 py-2.5 font-semibold">Updated</th>
+                        <th className="px-4 py-2.5 text-right font-semibold">Moderation</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {documents.map((doc) => {
+                        const busy = busyContentId === doc.id;
+                        const isShared = doc.shareMode !== 'off';
+                        return (
+                          <tr key={doc.id} className="hover:bg-canvas/40">
+                            <td className="px-4 py-3">
+                              <div className="flex items-center gap-2">
+                                <Badge
+                                  variant={
+                                    doc.type === 'doc'
+                                      ? 'brand'
+                                      : doc.type === 'pptx'
+                                        ? 'warning'
+                                        : 'success'
+                                  }
+                                >
+                                  {doc.type === 'doc'
+                                    ? 'Doc'
+                                    : doc.type === 'pptx'
+                                      ? 'Slides'
+                                      : 'Board'}
+                                </Badge>
+                                <span className="truncate font-medium text-ink">{doc.title}</span>
+                                {doc.deletedAt && <Badge variant="danger">Trashed</Badge>}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 text-ink-secondary">
+                              <span className="font-medium text-ink">{doc.ownerName}</span>{' '}
+                              <span className="text-[12px] text-ink-tertiary">
+                                @{doc.ownerUsername}
+                              </span>
+                              {doc.orgName && (
+                                <span className="ml-1.5 inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] text-ink-secondary">
+                                  <Building2 className="h-3 w-3" />
+                                  {doc.orgName}
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {isShared ? (
+                                  <Badge variant={doc.shareMode === 'edit' ? 'warning' : 'brand'}>
+                                    {doc.shareMode === 'edit' ? 'Public Edit' : 'Public View'}
+                                  </Badge>
+                                ) : (
+                                  <Badge variant="neutral">Private</Badge>
+                                )}
+                                {doc.shareHasPassword && (
+                                  <Badge variant="neutral">
+                                    <Lock className="mr-1 h-3 w-3" />
+                                    Protected
+                                  </Badge>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 font-mono text-[11.5px] tabular-nums text-ink-tertiary">
+                              {formatRelativeTime(doc.updatedAt)}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <div className="inline-flex items-center justify-end gap-1">
+                                {!doc.deletedAt && (
+                                  <Link
+                                    to={`/studio/${doc.id}`}
+                                    className="inline-flex h-7 items-center rounded-sm px-2 text-[12px] text-ink-secondary hover:bg-muted hover:text-ink"
+                                    title="Open in Studio"
+                                  >
+                                    <ExternalLink className="h-3.5 w-3.5" />
+                                  </Link>
+                                )}
+                                {isShared && (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    disabled={busy}
+                                    title="Disable public share link"
+                                    aria-label={`Disable share for ${doc.title}`}
+                                    onClick={() => void handleDisableShare(doc)}
+                                    className="text-warning"
+                                  >
+                                    <Link2Off className="h-3.5 w-3.5" />
+                                  </Button>
+                                )}
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={busy}
+                                  title="Delete document permanently"
+                                  aria-label={`Delete document ${doc.title}`}
+                                  onClick={() => setDocToDelete(doc)}
+                                  className="text-danger hover:bg-danger-soft hover:text-danger"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            {/* Teams / Organizations Table */}
+            <section className="rounded-lg border border-border bg-surface">
+              <div className="flex items-center justify-between border-b border-border px-4 py-3.5">
+                <div className="flex items-center gap-2">
+                  <Building2 className="h-4 w-4 text-ink-secondary" />
+                  <h2 className="font-display text-[16px] font-semibold text-ink">
+                    Teams & Organizations
+                  </h2>
+                  <Badge variant="neutral">{orgs.length}</Badge>
+                </div>
+              </div>
+
+              {loadingContent ? (
+                <p className="p-6 text-[13.5px] text-ink-secondary">Loading teams…</p>
+              ) : orgs.length === 0 ? (
+                <p className="p-6 text-center text-[13.5px] text-ink-secondary">
+                  No teams found.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[680px] text-left text-[13px]">
+                    <thead className="border-b border-border bg-canvas/60 font-mono text-[11px] uppercase tracking-[0.04em] text-ink-tertiary">
+                      <tr>
+                        <th className="px-4 py-2.5 font-semibold">Team</th>
+                        <th className="px-4 py-2.5 font-semibold">Owner</th>
+                        <th className="px-4 py-2.5 font-semibold">Members & Files</th>
+                        <th className="px-4 py-2.5 font-semibold">Created</th>
+                        <th className="px-4 py-2.5 text-right font-semibold">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {orgs.map((org) => (
+                        <tr key={org.id} className="hover:bg-canvas/40">
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-2.5">
+                              <span
+                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-[11px] font-semibold text-white"
+                                style={{ backgroundColor: org.avatarColor }}
+                              >
+                                {org.name.slice(0, 2).toUpperCase()}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="truncate font-medium text-ink">{org.name}</p>
+                                <p className="truncate font-mono text-[11.5px] text-ink-tertiary">
+                                  /{org.slug}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-ink-secondary">
+                            {org.ownerName}{' '}
+                            <span className="text-[12px] text-ink-tertiary">
+                              @{org.ownerUsername}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 font-mono text-[12px] tabular-nums text-ink-secondary">
+                            {org.memberCount} members · {org.documentCount} docs
+                          </td>
+                          <td className="px-4 py-3 font-mono text-[11.5px] tabular-nums text-ink-tertiary">
+                            {formatRelativeTime(org.createdAt)}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              title="Delete team"
+                              aria-label={`Delete team ${org.name}`}
+                              onClick={() => setOrgToDelete(org)}
+                              className="text-danger hover:bg-danger-soft hover:text-danger"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {activeTab === 'audit' && (
           <div className="mt-6 rounded-lg border border-border bg-surface p-8 text-center text-[14px] text-ink-secondary">
-            Loading section…
+            Loading audit logs…
           </div>
         )}
       </main>
@@ -581,6 +938,28 @@ export function AdminPage() {
         confirmLabel="Delete user"
         danger
         loading={deletingUser}
+      />
+
+      <ConfirmModal
+        open={Boolean(docToDelete)}
+        onClose={() => setDocToDelete(null)}
+        onConfirm={handleConfirmDeleteDoc}
+        title="Delete document permanently?"
+        description={`"${docToDelete?.title ?? ''}" will be permanently removed for the owner and all collaborators.`}
+        confirmLabel="Delete forever"
+        danger
+        loading={deletingContent}
+      />
+
+      <ConfirmModal
+        open={Boolean(orgToDelete)}
+        onClose={() => setOrgToDelete(null)}
+        onConfirm={handleConfirmDeleteOrg}
+        title="Delete team?"
+        description={`Team "${orgToDelete?.name ?? ''}" will be removed. Existing team files will remain in their owners' personal workspaces.`}
+        confirmLabel="Delete team"
+        danger
+        loading={deletingContent}
       />
     </div>
   );

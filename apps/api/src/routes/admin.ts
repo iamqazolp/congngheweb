@@ -1,9 +1,13 @@
 import { Hono } from 'hono';
 import {
   AdminUpdateUserRequestSchema,
+  type AdminDocumentRecord,
+  type AdminOrgRecord,
   type AdminOverviewResponse,
   type AdminUserRecord,
   type AuthProvider,
+  type DocumentType,
+  type ShareMode,
   type SystemRole,
 } from '@collabstudio/shared';
 import type { AppContextEnv } from '../env';
@@ -271,6 +275,233 @@ adminRoutes.delete('/users/:userId', async (c) => {
     userId: admin.id,
     action: 'admin.user_deleted',
     metadata: { targetUserId: targetId, targetUsername: target.username, targetEmail: target.email },
+  });
+
+  return c.json({ ok: true });
+});
+
+// ---------------------------------------------------------------------------
+// Documents & Teams Moderation
+// ---------------------------------------------------------------------------
+
+adminRoutes.get('/documents', async (c) => {
+  const q = (c.req.query('q') ?? '').trim();
+  const type = (c.req.query('type') ?? 'all').trim();
+  const shareOnly = c.req.query('shareOnly') === '1' || c.req.query('shareOnly') === 'true';
+
+  const where: string[] = [];
+  const params: (string | number)[] = [];
+
+  if (type === 'doc' || type === 'pptx' || type === 'whiteboard') {
+    where.push('d.type = ?');
+    params.push(type);
+  }
+  if (shareOnly) {
+    where.push("d.share_mode != 'off' AND d.deleted_at IS NULL");
+  }
+  if (q.length > 0) {
+    const escaped = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+    where.push(
+      "(d.title LIKE ? ESCAPE '\\' COLLATE NOCASE OR u.username LIKE ? ESCAPE '\\' COLLATE NOCASE OR u.display_name LIKE ? ESCAPE '\\' COLLATE NOCASE OR COALESCE(o.name, '') LIKE ? ESCAPE '\\' COLLATE NOCASE)",
+    );
+    params.push(escaped, escaped, escaped, escaped);
+  }
+
+  const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+  const { results } = await c.env.DB.prepare(
+    `SELECT d.id, d.title, d.type, d.owner_id, d.org_id, d.share_mode,
+            d.share_password_hash, d.share_expires_at, d.deleted_at,
+            d.created_at, d.updated_at,
+            u.display_name AS owner_name, u.username AS owner_username,
+            o.name AS org_name,
+            (SELECT COUNT(*) FROM document_permissions dp WHERE dp.document_id = d.id) AS collaborator_count,
+            (SELECT COUNT(*) FROM document_comments dc WHERE dc.document_id = d.id) AS comment_count
+     FROM documents d
+     INNER JOIN users u ON u.id = d.owner_id
+     LEFT JOIN organizations o ON o.id = d.org_id
+     ${whereClause}
+     ORDER BY d.updated_at DESC
+     LIMIT 200`,
+  )
+    .bind(...params)
+    .all<{
+      id: string;
+      title: string;
+      type: DocumentType;
+      owner_id: string;
+      org_id: string | null;
+      share_mode: ShareMode;
+      share_password_hash: string | null;
+      share_expires_at: number | null;
+      deleted_at: number | null;
+      created_at: number;
+      updated_at: number;
+      owner_name: string;
+      owner_username: string;
+      org_name: string | null;
+      collaborator_count: number;
+      comment_count: number;
+    }>();
+
+  const documents: AdminDocumentRecord[] = (results ?? []).map((row) => ({
+    id: row.id,
+    title: row.title,
+    type: row.type,
+    ownerId: row.owner_id,
+    ownerName: row.owner_name,
+    ownerUsername: row.owner_username,
+    orgId: row.org_id ?? null,
+    orgName: row.org_name ?? null,
+    shareMode: row.share_mode,
+    shareHasPassword: Boolean(row.share_password_hash),
+    shareExpiresAt: row.share_expires_at ?? null,
+    deletedAt: row.deleted_at ?? null,
+    collaboratorCount: Number(row.collaborator_count ?? 0),
+    commentCount: Number(row.comment_count ?? 0),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }));
+
+  return c.json({ documents });
+});
+
+adminRoutes.post('/documents/:docId/disable-share', async (c) => {
+  const admin = c.get('user')!;
+  const docId = c.req.param('docId');
+
+  const doc = await c.env.DB.prepare('SELECT id, title, share_mode FROM documents WHERE id = ? LIMIT 1')
+    .bind(docId)
+    .first<{ id: string; title: string; share_mode: ShareMode }>();
+
+  if (!doc) {
+    return c.json({ error: 'Document not found' }, 404);
+  }
+
+  const now = Date.now();
+  await c.env.DB.prepare(
+    `UPDATE documents
+     SET share_mode = 'off', share_token = NULL, share_expires_at = NULL,
+         share_password_hash = NULL, share_password_salt = NULL, updated_at = ?
+     WHERE id = ?`,
+  )
+    .bind(now, docId)
+    .run();
+
+  await logActivity(c.env.DB, {
+    userId: admin.id,
+    documentId: docId,
+    action: 'admin.share_disabled',
+    metadata: { title: doc.title, previousShareMode: doc.share_mode },
+  });
+
+  return c.json({ ok: true });
+});
+
+adminRoutes.delete('/documents/:docId', async (c) => {
+  const admin = c.get('user')!;
+  const docId = c.req.param('docId');
+
+  const doc = await c.env.DB.prepare('SELECT id, title, type FROM documents WHERE id = ? LIMIT 1')
+    .bind(docId)
+    .first<{ id: string; title: string; type: DocumentType }>();
+
+  if (!doc) {
+    return c.json({ error: 'Document not found' }, 404);
+  }
+
+  await c.env.DB.prepare('DELETE FROM documents WHERE id = ?').bind(docId).run();
+
+  await logActivity(c.env.DB, {
+    userId: admin.id,
+    action: 'admin.document_deleted',
+    metadata: { deletedDocId: docId, title: doc.title, type: doc.type },
+  });
+
+  return c.json({ ok: true });
+});
+
+adminRoutes.get('/orgs', async (c) => {
+  const q = (c.req.query('q') ?? '').trim();
+  const where: string[] = [];
+  const params: string[] = [];
+
+  if (q.length > 0) {
+    const escaped = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+    where.push(
+      "(o.name LIKE ? ESCAPE '\\' COLLATE NOCASE OR o.slug LIKE ? ESCAPE '\\' COLLATE NOCASE OR u.username LIKE ? ESCAPE '\\' COLLATE NOCASE)",
+    );
+    params.push(escaped, escaped, escaped);
+  }
+
+  const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+  const { results } = await c.env.DB.prepare(
+    `SELECT o.id, o.name, o.slug, o.description, o.avatar_color, o.owner_id,
+            o.created_at, o.updated_at,
+            u.display_name AS owner_name, u.username AS owner_username,
+            (SELECT COUNT(*) FROM organization_members om WHERE om.org_id = o.id) AS member_count,
+            (SELECT COUNT(*) FROM documents d WHERE d.org_id = o.id AND d.deleted_at IS NULL) AS document_count
+     FROM organizations o
+     INNER JOIN users u ON u.id = o.owner_id
+     ${whereClause}
+     ORDER BY o.created_at DESC
+     LIMIT 200`,
+  )
+    .bind(...params)
+    .all<{
+      id: string;
+      name: string;
+      slug: string;
+      description: string;
+      avatar_color: string;
+      owner_id: string;
+      created_at: number;
+      updated_at: number;
+      owner_name: string;
+      owner_username: string;
+      member_count: number;
+      document_count: number;
+    }>();
+
+  const orgs: AdminOrgRecord[] = (results ?? []).map((row) => ({
+    id: row.id,
+    name: row.name,
+    slug: row.slug,
+    description: row.description ?? '',
+    avatarColor: row.avatar_color,
+    ownerId: row.owner_id,
+    ownerName: row.owner_name,
+    ownerUsername: row.owner_username,
+    memberCount: Number(row.member_count ?? 0),
+    documentCount: Number(row.document_count ?? 0),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }));
+
+  return c.json({ orgs });
+});
+
+adminRoutes.delete('/orgs/:orgId', async (c) => {
+  const admin = c.get('user')!;
+  const orgId = c.req.param('orgId');
+
+  const org = await c.env.DB.prepare('SELECT id, name, slug FROM organizations WHERE id = ? LIMIT 1')
+    .bind(orgId)
+    .first<{ id: string; name: string; slug: string }>();
+
+  if (!org) {
+    return c.json({ error: 'Organization not found' }, 404);
+  }
+
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE documents SET org_id = NULL WHERE org_id = ?').bind(orgId),
+    c.env.DB.prepare('UPDATE folders SET org_id = NULL WHERE org_id = ?').bind(orgId),
+    c.env.DB.prepare('DELETE FROM organizations WHERE id = ?').bind(orgId),
+  ]);
+
+  await logActivity(c.env.DB, {
+    userId: admin.id,
+    action: 'admin.org_deleted',
+    metadata: { orgId, name: org.name, slug: org.slug },
   });
 
   return c.json({ ok: true });

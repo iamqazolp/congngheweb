@@ -1,6 +1,8 @@
 import type {
   ActiveSessionInfo,
   ActivityLog,
+  AdminDocumentRecord,
+  AdminOrgRecord,
   AdminOverviewResponse,
   AdminUpdateUserRequest,
   AdminUserRecord,
@@ -509,6 +511,32 @@ export const api = {
     ),
   adminDeleteUser: (userId: string) =>
     apiFetch<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+    }),
+  adminListDocuments: (params: { q?: string; type?: string; shareOnly?: boolean } = {}) => {
+    const search = new URLSearchParams();
+    if (params.q) search.set('q', params.q);
+    if (params.type && params.type !== 'all') search.set('type', params.type);
+    if (params.shareOnly) search.set('shareOnly', '1');
+    const qs = search.toString();
+    return apiFetch<{ documents: AdminDocumentRecord[] }>(
+      `/api/admin/documents${qs ? `?${qs}` : ''}`,
+    );
+  },
+  adminDisableDocumentShare: (docId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/admin/documents/${encodeURIComponent(docId)}/disable-share`, {
+      method: 'POST',
+    }),
+  adminDeleteDocument: (docId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/admin/documents/${encodeURIComponent(docId)}`, {
+      method: 'DELETE',
+    }),
+  adminListOrgs: (q?: string) => {
+    const qs = q ? `?q=${encodeURIComponent(q)}` : '';
+    return apiFetch<{ orgs: AdminOrgRecord[] }>(`/api/admin/orgs${qs ? qs : ''}`);
+  },
+  adminDeleteOrg: (orgId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/admin/orgs/${encodeURIComponent(orgId)}`, {
       method: 'DELETE',
     }),
 };
