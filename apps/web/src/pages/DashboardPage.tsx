@@ -23,6 +23,7 @@ import {
   Search,
   Settings,
   Share2,
+  ShieldCheck,
   Star,
   Trash2,
   Upload,
@@ -827,26 +828,37 @@ export function DashboardPage() {
 
       {/* Bottom user profile strip */}
       {user && (
-        <div className="flex shrink-0 items-center gap-2 border-t border-border p-3">
-          <Link
-            to="/account"
-            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-sm px-1.5 py-1 transition-colors hover:bg-muted"
-          >
-            <Avatar name={user.displayName} color={user.avatarColor} size="sm" />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-[13px] font-medium text-ink">{user.displayName}</p>
-              <p className="truncate text-[11px] text-ink-tertiary">@{user.username}</p>
-            </div>
-          </Link>
-          <Button
-            variant="ghost"
-            size="icon"
-            title="Sign out"
-            aria-label="Sign out"
-            onClick={() => void handleSignOut()}
-          >
-            <LogOut className="h-4 w-4" />
-          </Button>
+        <div className="flex shrink-0 flex-col gap-1 border-t border-border p-3">
+          {user.systemRole === 'admin' && (
+            <Link
+              to="/admin"
+              className="flex items-center gap-2.5 rounded-sm px-2 py-1.5 text-[13px] font-medium text-brand transition-colors hover:bg-brand-soft"
+            >
+              <ShieldCheck className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+              <span>Admin Console</span>
+            </Link>
+          )}
+          <div className="flex items-center gap-2">
+            <Link
+              to="/account"
+              className="flex min-w-0 flex-1 items-center gap-2.5 rounded-sm px-1.5 py-1 transition-colors hover:bg-muted"
+            >
+              <Avatar name={user.displayName} color={user.avatarColor} size="sm" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[13px] font-medium text-ink">{user.displayName}</p>
+                <p className="truncate text-[11px] text-ink-tertiary">@{user.username}</p>
+              </div>
+            </Link>
+            <Button
+              variant="ghost"
+              size="icon"
+              title="Sign out"
+              aria-label="Sign out"
+              onClick={() => void handleSignOut()}
+            >
+              <LogOut className="h-4 w-4" />
+            </Button>
+          </div>
         </div>
       )}
     </div>

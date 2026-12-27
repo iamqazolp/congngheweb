@@ -3,24 +3,35 @@ import { Link } from 'react-router-dom';
 import {
   Activity,
   ArrowLeft,
+  Ban,
   CheckCircle2,
   Database,
   FileText,
   FolderKanban,
   HardDrive,
+  LogOut,
   Mail,
+  MailCheck,
   RefreshCw,
+  Search,
+  Shield,
   ShieldCheck,
+  ShieldOff,
+  Trash2,
   Users,
 } from 'lucide-react';
-import type { AdminOverviewResponse } from '@collabstudio/shared';
+import type { AdminOverviewResponse, AdminUserRecord } from '@collabstudio/shared';
 import { api } from '@/lib/api';
+import { useAuth } from '@/context/AuthContext';
+import { Avatar } from '@/components/ui/Avatar';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/Toast';
-import { cn } from '@/lib/utils';
+import { ConfirmModal } from '@/components/studio/ConfirmModal';
+import { cn, formatRelativeTime } from '@/lib/utils';
 
 type AdminTab = 'overview' | 'users' | 'content' | 'audit';
+type UserFilter = 'all' | 'admin' | 'guest' | 'unverified' | 'suspended';
 
 const TABS: Array<{ id: AdminTab; label: string; icon: typeof ShieldCheck }> = [
   { id: 'overview', label: 'Overview', icon: ShieldCheck },
@@ -29,11 +40,29 @@ const TABS: Array<{ id: AdminTab; label: string; icon: typeof ShieldCheck }> = [
   { id: 'audit', label: 'Audit Logs', icon: Activity },
 ];
 
+const USER_FILTERS: Array<{ id: UserFilter; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'admin', label: 'Admins' },
+  { id: 'guest', label: 'Guests' },
+  { id: 'unverified', label: 'Unverified' },
+  { id: 'suspended', label: 'Suspended' },
+];
+
 export function AdminPage() {
+  const { user: currentUser } = useAuth();
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
   const [loadingOverview, setLoadingOverview] = useState(true);
+
+  // Users management state
+  const [users, setUsers] = useState<AdminUserRecord[]>([]);
+  const [loadingUsers, setLoadingUsers] = useState(false);
+  const [userQuery, setUserQuery] = useState('');
+  const [userFilter, setUserFilter] = useState<UserFilter>('all');
+  const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [userToDelete, setUserToDelete] = useState<AdminUserRecord | null>(null);
+  const [deletingUser, setDeletingUser] = useState(false);
 
   const loadOverview = useCallback(async () => {
     setLoadingOverview(true);
@@ -51,9 +80,96 @@ export function AdminPage() {
     }
   }, [toast]);
 
+  const loadUsers = useCallback(async () => {
+    setLoadingUsers(true);
+    try {
+      const res = await api.adminListUsers({ q: userQuery.trim(), filter: userFilter });
+      setUsers(res.users ?? []);
+    } catch (err) {
+      toast({
+        tone: 'danger',
+        title: 'Could not load users',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setLoadingUsers(false);
+    }
+  }, [userQuery, userFilter, toast]);
+
   useEffect(() => {
     void loadOverview();
   }, [loadOverview]);
+
+  useEffect(() => {
+    if (activeTab !== 'users') return;
+    const timer = window.setTimeout(() => void loadUsers(), 160);
+    return () => window.clearTimeout(timer);
+  }, [activeTab, loadUsers]);
+
+  const handleUpdateUser = async (
+    target: AdminUserRecord,
+    patch: { systemRole?: 'admin' | 'user'; isSuspended?: boolean; emailVerified?: boolean },
+    successMsg: string,
+  ) => {
+    setBusyUserId(target.id);
+    try {
+      await api.adminUpdateUser(target.id, patch);
+      toast({ tone: 'success', title: successMsg });
+      await Promise.all([loadUsers(), loadOverview()]);
+    } catch (err) {
+      toast({
+        tone: 'danger',
+        title: 'Update failed',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleRevokeSessions = async (target: AdminUserRecord) => {
+    setBusyUserId(target.id);
+    try {
+      const res = await api.adminRevokeUserSessions(target.id);
+      toast({
+        tone: 'success',
+        title: `Revoked ${res.revokedCount} session${res.revokedCount === 1 ? '' : 's'} for @${target.username}`,
+      });
+      await Promise.all([loadUsers(), loadOverview()]);
+    } catch (err) {
+      toast({
+        tone: 'danger',
+        title: 'Could not revoke sessions',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleConfirmDeleteUser = async () => {
+    if (!userToDelete) return;
+    setDeletingUser(true);
+    try {
+      await api.adminDeleteUser(userToDelete.id);
+      toast({ tone: 'info', title: `Deleted @${userToDelete.username}` });
+      setUserToDelete(null);
+      await Promise.all([loadUsers(), loadOverview()]);
+    } catch (err) {
+      toast({
+        tone: 'danger',
+        title: 'Delete failed',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setDeletingUser(false);
+    }
+  };
+
+  const handleRefreshAll = () => {
+    void loadOverview();
+    if (activeTab === 'users') void loadUsers();
+  };
 
   const stats = overview?.stats;
   const services = overview?.services;
@@ -76,9 +192,9 @@ export function AdminPage() {
         <Button
           variant="outline"
           size="sm"
-          loading={loadingOverview}
+          loading={loadingOverview || loadingUsers}
           leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
-          onClick={() => void loadOverview()}
+          onClick={handleRefreshAll}
         >
           Refresh
         </Button>
@@ -249,12 +365,223 @@ export function AdminPage() {
           </div>
         )}
 
-        {activeTab !== 'overview' && (
+        {/* Users Tab */}
+        {activeTab === 'users' && (
+          <section className="mt-6 rounded-lg border border-border bg-surface">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4">
+              <div className="relative w-full max-w-sm">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-ink-tertiary" />
+                <input
+                  type="search"
+                  value={userQuery}
+                  onChange={(e) => setUserQuery(e.target.value)}
+                  placeholder="Search name, @username, or email…"
+                  aria-label="Search users"
+                  className="h-9 w-full rounded-sm border border-border bg-canvas pl-9 pr-3 text-[13px] text-ink placeholder:text-ink-tertiary focus:border-brand focus:bg-surface focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1">
+                {USER_FILTERS.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setUserFilter(f.id)}
+                    className={cn(
+                      'cursor-pointer rounded-sm px-2.5 py-1.5 text-[12px] font-medium transition-colors',
+                      userFilter === f.id
+                        ? 'bg-brand-soft text-brand'
+                        : 'text-ink-secondary hover:bg-muted hover:text-ink',
+                    )}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {loadingUsers ? (
+              <p className="p-6 text-[13.5px] text-ink-secondary">Loading users…</p>
+            ) : users.length === 0 ? (
+              <p className="p-8 text-center text-[14px] text-ink-secondary">
+                No users match the current filter.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[760px] text-left text-[13px]">
+                  <thead className="border-b border-border bg-canvas/60 font-mono text-[11px] uppercase tracking-[0.04em] text-ink-tertiary">
+                    <tr>
+                      <th className="px-4 py-2.5 font-semibold">User</th>
+                      <th className="px-4 py-2.5 font-semibold">Status & Role</th>
+                      <th className="px-4 py-2.5 font-semibold">Usage</th>
+                      <th className="px-4 py-2.5 font-semibold">Joined</th>
+                      <th className="px-4 py-2.5 text-right font-semibold">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {users.map((u) => {
+                      const isSelf = u.id === currentUser?.id;
+                      const busy = busyUserId === u.id;
+                      return (
+                        <tr key={u.id} className="hover:bg-canvas/40">
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-2.5">
+                              <Avatar name={u.displayName} color={u.avatarColor} size="sm" />
+                              <div className="min-w-0">
+                                <p className="truncate font-medium text-ink">
+                                  {u.displayName}
+                                  {isSelf && (
+                                    <span className="ml-1.5 text-[11px] font-normal text-ink-tertiary">
+                                      (you)
+                                    </span>
+                                  )}
+                                </p>
+                                <p className="truncate text-[12px] text-ink-secondary">
+                                  @{u.username} · {u.isGuest ? 'Guest' : u.email}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {u.systemRole === 'admin' && <Badge variant="brand">Admin</Badge>}
+                              {u.isSuspended ? (
+                                <Badge variant="danger">Suspended</Badge>
+                              ) : u.isGuest ? (
+                                <Badge variant="warning">Guest</Badge>
+                              ) : u.emailVerified ? (
+                                <Badge variant="success">Verified</Badge>
+                              ) : (
+                                <Badge variant="neutral">Unverified</Badge>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 font-mono text-[12px] tabular-nums text-ink-secondary">
+                            {u.ownedDocumentsCount} docs · {u.activeSessionsCount} sess · {u.orgCount}{' '}
+                            teams
+                          </td>
+                          <td className="px-4 py-3 font-mono text-[11.5px] tabular-nums text-ink-tertiary">
+                            {formatRelativeTime(u.createdAt)}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <div className="inline-flex items-center justify-end gap-1">
+                              {!u.isGuest && !u.emailVerified && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={busy}
+                                  title="Mark email verified"
+                                  onClick={() =>
+                                    void handleUpdateUser(
+                                      u,
+                                      { emailVerified: true },
+                                      `Verified email for @${u.username}`,
+                                    )
+                                  }
+                                >
+                                  <MailCheck className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
+                              {!isSelf && !u.isGuest && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={busy}
+                                  title={
+                                    u.systemRole === 'admin'
+                                      ? 'Revoke Admin role'
+                                      : 'Promote to Admin'
+                                  }
+                                  onClick={() =>
+                                    void handleUpdateUser(
+                                      u,
+                                      { systemRole: u.systemRole === 'admin' ? 'user' : 'admin' },
+                                      u.systemRole === 'admin'
+                                        ? `Removed admin role from @${u.username}`
+                                        : `Promoted @${u.username} to Admin`,
+                                    )
+                                  }
+                                >
+                                  {u.systemRole === 'admin' ? (
+                                    <ShieldOff className="h-3.5 w-3.5 text-warning" />
+                                  ) : (
+                                    <Shield className="h-3.5 w-3.5 text-brand" />
+                                  )}
+                                </Button>
+                              )}
+                              {u.activeSessionsCount > 0 && !isSelf && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={busy}
+                                  title="Revoke all sessions"
+                                  onClick={() => void handleRevokeSessions(u)}
+                                >
+                                  <LogOut className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
+                              {!isSelf && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={busy}
+                                  title={u.isSuspended ? 'Unsuspend account' : 'Suspend account'}
+                                  onClick={() =>
+                                    void handleUpdateUser(
+                                      u,
+                                      { isSuspended: !u.isSuspended },
+                                      u.isSuspended
+                                        ? `Unsuspended @${u.username}`
+                                        : `Suspended @${u.username}`,
+                                    )
+                                  }
+                                  className={u.isSuspended ? 'text-success' : 'text-warning'}
+                                >
+                                  <Ban className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
+                              {!isSelf && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={busy}
+                                  title="Delete user permanently"
+                                  aria-label={`Delete user ${u.username}`}
+                                  onClick={() => setUserToDelete(u)}
+                                  className="text-danger hover:bg-danger-soft hover:text-danger"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        {(activeTab === 'content' || activeTab === 'audit') && (
           <div className="mt-6 rounded-lg border border-border bg-surface p-8 text-center text-[14px] text-ink-secondary">
             Loading section…
           </div>
         )}
       </main>
+
+      <ConfirmModal
+        open={Boolean(userToDelete)}
+        onClose={() => setUserToDelete(null)}
+        onConfirm={handleConfirmDeleteUser}
+        title="Delete user account?"
+        description={`@${userToDelete?.username ?? ''} and all documents owned exclusively by this account will be permanently removed.`}
+        confirmLabel="Delete user"
+        danger
+        loading={deletingUser}
+      />
     </div>
   );
 }

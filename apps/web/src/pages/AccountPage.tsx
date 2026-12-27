@@ -9,6 +9,7 @@ import {
   LogOut,
   MailCheck,
   MonitorSmartphone,
+  ShieldCheck,
   ShieldOff,
   User as UserIcon,
 } from 'lucide-react';
@@ -225,6 +226,13 @@ export function AccountPage() {
           <span className="font-display text-[16px] font-semibold text-ink">Account</span>
         </div>
         <div className="flex items-center gap-2">
+          {user?.systemRole === 'admin' && (
+            <Link to="/admin">
+              <Button variant="outline" size="sm" leftIcon={<ShieldCheck className="h-3.5 w-3.5 text-brand" />}>
+                Admin
+              </Button>
+            </Link>
+          )}
           <LanguageToggle />
           <Button
             variant="ghost"

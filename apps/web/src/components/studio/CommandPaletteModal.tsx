@@ -10,10 +10,12 @@ import {
   Presentation,
   Search,
   Settings,
+  ShieldCheck,
   Users,
 } from 'lucide-react';
 import type { DocumentRecord, DocumentType, Organization } from '@collabstudio/shared';
 import { api } from '@/lib/api';
+import { useAuth } from '@/context/AuthContext';
 import { useI18n } from '@/context/I18nContext';
 import { useToast } from '@/components/ui/Toast';
 import { DocTypeIcon } from './DocTypeBadge';
@@ -39,6 +41,7 @@ export function CommandPaletteModal({
   onOpenShortcuts,
 }: CommandPaletteModalProps) {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const { t, locale, toggleLocale } = useI18n();
   const { toast } = useToast();
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -146,6 +149,21 @@ export function CommandPaletteModal({
           navigate('/account');
         },
       },
+      ...(user?.systemRole === 'admin'
+        ? [
+            {
+              id: 'go-admin',
+              section: 'Navigation',
+              label: 'Admin Console',
+              sublabel: 'System overview, users, moderation & audit logs',
+              icon: <ShieldCheck className="h-4 w-4 text-brand" />,
+              run: () => {
+                onClose();
+                navigate('/admin');
+              },
+            },
+          ]
+        : []),
       {
         id: 'open-shortcuts',
         section: 'Utilities',
