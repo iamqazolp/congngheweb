@@ -654,15 +654,27 @@ export function useYjsRoom(options: UseYjsRoomOptions): UseYjsRoomResult {
     }
   }, [activeSession]);
 
+  const statusRef = useRef<ConnectionStatus>(status);
+  const syncedRef = useRef<boolean>(synced);
+  statusRef.current = status;
+  syncedRef.current = synced;
+
+  // Keep provider identity stable across status/synced changes so TipTap's
+  // useEditor(..., [ydoc, provider]) is not torn down & recreated when going
+  // offline or reconnecting (which would lose focus and break offline typing).
   const provider = useMemo<YjsRoomProvider>(
     () => ({
       awareness,
       doc: ydoc,
       documentId,
-      status,
-      synced,
+      get status() {
+        return statusRef.current;
+      },
+      get synced() {
+        return syncedRef.current;
+      },
     }),
-    [awareness, ydoc, documentId, status, synced],
+    [awareness, ydoc, documentId],
   );
 
   return {
