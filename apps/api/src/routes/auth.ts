@@ -174,8 +174,8 @@ async function resolveInitialSystemRole(
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
-  if (configured.includes(normalized)) {
-    return 'admin';
+  if (configured.length > 0) {
+    return configured.includes(normalized) ? 'admin' : 'user';
   }
   const existingAdmin = await db
     .prepare("SELECT id FROM users WHERE system_role = 'admin' AND is_guest = 0 LIMIT 1")

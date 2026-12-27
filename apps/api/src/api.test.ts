@@ -25,7 +25,7 @@ import {
 } from '@collabstudio/shared';
 import { Hono } from 'hono';
 import type { AppContextEnv } from './env';
-import { requireAdmin } from './middleware/auth';
+import { requireAdmin, requireAuth } from './middleware/auth';
 import {
   base64ToBytes,
   bytesToBase64,
@@ -336,5 +336,29 @@ describe('system admin schemas and access guard', () => {
     expect(adminRes.status).toBe(200);
     const body = (await adminRes.json()) as { ok: boolean; role: string };
     expect(body).toEqual({ ok: true, role: 'admin' });
+
+    // 5. Unverified non-guest user -> 403 on requireAuth, while guest user -> 200
+    const authApp = new Hono<AppContextEnv>();
+    authApp.get('/protected', requireAuth, (c) => c.json({ ok: true }));
+
+    const unverifiedRes = await authApp.fetch(
+      new Request('http://localhost/protected', {
+        headers: { Authorization: 'Bearer unverified-token' },
+      }),
+      {
+        DB: createMockDb({ ...baseUserRow, email_verified: 0, is_guest: 0 }),
+      } as unknown as AppContextEnv['Bindings'],
+    );
+    expect(unverifiedRes.status).toBe(403);
+
+    const guestRes = await authApp.fetch(
+      new Request('http://localhost/protected', {
+        headers: { Authorization: 'Bearer guest-token' },
+      }),
+      {
+        DB: createMockDb({ ...baseUserRow, email_verified: 0, is_guest: 1 }),
+      } as unknown as AppContextEnv['Bindings'],
+    );
+    expect(guestRes.status).toBe(200);
   });
 });
