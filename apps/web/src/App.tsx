@@ -16,6 +16,7 @@ import { ShortcutsModal } from '@/components/studio/ShortcutsModal';
 import { AuthPage } from '@/pages/AuthPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { AccountPage } from '@/pages/AccountPage';
+import { AdminPage } from '@/pages/AdminPage';
 import { EditorPage } from '@/pages/EditorPage';
 import { ShareResolvePage } from '@/pages/ShareResolvePage';
 import { VerifyEmailPage } from '@/pages/VerifyEmailPage';
@@ -47,6 +48,25 @@ function RequireAuth({ children }: { children: ReactNode }) {
     return <Navigate to={`/verify-email?email=${encodeURIComponent(user.email)}`} replace />;
   }
 
+  return <>{children}</>;
+}
+
+function RequireAdmin({ children }: { children: ReactNode }) {
+  const { user, loading } = useAuth();
+  if (loading) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-canvas text-ink-secondary">
+        <Loader2 className="h-6 w-6 animate-spin text-brand" />
+        <p className="mt-3 text-[14px]">Loading CollabStudio…</p>
+      </div>
+    );
+  }
+  if (!user) {
+    return <Navigate to="/auth?redirect=%2Fadmin" replace />;
+  }
+  if (user.systemRole !== 'admin') {
+    return <Navigate to="/" replace />;
+  }
   return <>{children}</>;
 }
 
@@ -139,6 +159,14 @@ export function App() {
                   <RequireAuth>
                     <AccountPage />
                   </RequireAuth>
+                }
+              />
+              <Route
+                path="/admin"
+                element={
+                  <RequireAdmin>
+                    <AdminPage />
+                  </RequireAdmin>
                 }
               />
               <Route

@@ -16,6 +16,7 @@ import { commentRoutes } from './routes/comments';
 import { notificationRoutes } from './routes/notifications';
 import { templateRoutes } from './routes/templates';
 import { mediaRoutes } from './routes/media';
+import { adminRoutes } from './routes/admin';
 
 export { CollabRoom } from './collab-room';
 
@@ -71,6 +72,7 @@ app.route('/api/orgs', organizationRoutes);
 app.route('/api/notifications', notificationRoutes);
 app.route('/api/templates', templateRoutes);
 app.route('/api/media', mediaRoutes);
+app.route('/api/admin', adminRoutes);
 
 // WebSocket upgrade route -> CollabRoom Durable Object
 app.get('/ws/rooms/:documentId', async (c) => {

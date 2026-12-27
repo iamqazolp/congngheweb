@@ -1,6 +1,9 @@
 import type {
   ActiveSessionInfo,
   ActivityLog,
+  AdminOverviewResponse,
+  AdminUpdateUserRequest,
+  AdminUserRecord,
   AppNotification,
   AuthProvidersResponse,
   AuthResponse,
@@ -484,4 +487,28 @@ export const api = {
       },
     );
   },
+
+  // System Admin
+  adminOverview: () => apiFetch<AdminOverviewResponse>('/api/admin/overview'),
+  adminListUsers: (params: { q?: string; filter?: string } = {}) => {
+    const search = new URLSearchParams();
+    if (params.q) search.set('q', params.q);
+    if (params.filter && params.filter !== 'all') search.set('filter', params.filter);
+    const qs = search.toString();
+    return apiFetch<{ users: AdminUserRecord[] }>(`/api/admin/users${qs ? `?${qs}` : ''}`);
+  },
+  adminUpdateUser: (userId: string, data: AdminUpdateUserRequest) =>
+    apiFetch<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(userId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  adminRevokeUserSessions: (userId: string) =>
+    apiFetch<{ ok: boolean; revokedCount: number }>(
+      `/api/admin/users/${encodeURIComponent(userId)}/revoke-sessions`,
+      { method: 'POST' },
+    ),
+  adminDeleteUser: (userId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+    }),
 };
