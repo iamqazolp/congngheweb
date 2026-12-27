@@ -25,6 +25,7 @@ import {
 } from '@collabstudio/shared';
 import type { Env } from '../env';
 import { generateId, toUint8Array } from './crypto';
+import { computeShareUnlockProof } from './share';
 
 // ---------------------------------------------------------------------------
 // Raw D1 Row Shapes
@@ -628,11 +629,19 @@ export interface DocumentAccessResult {
   grantedByShareToken: boolean;
 }
 
+/**
+ * Resolves the caller's effective role. A password-protected share link grants nothing
+ * unless `shareUnlockProof` matches, so callers that forget to pass it fail closed.
+ */
 export async function resolveDocumentAccess(
   db: D1Database,
   documentId: string,
   userId: string | null,
-  options?: { shareToken?: string | null; includeDeleted?: boolean },
+  options?: {
+    shareToken?: string | null;
+    shareUnlockProof?: string | null;
+    includeDeleted?: boolean;
+  },
 ): Promise<DocumentAccessResult | null> {
   const row = await db
     .prepare(
@@ -688,7 +697,10 @@ export async function resolveDocumentAccess(
     shareToken === row.share_token &&
     row.share_mode !== 'off'
   ) {
-    shareRole = row.share_mode;
+    const unlocked =
+      !row.share_password_hash ||
+      options?.shareUnlockProof === (await computeShareUnlockProof(row.id, row.share_password_hash));
+    if (unlocked) shareRole = row.share_mode;
   }
 
   const effectiveRole = maxRole(permRole, shareRole);
@@ -708,6 +720,24 @@ export async function resolveDocumentAccess(
     owner,
     grantedByShareToken: shareRole !== null && (!permRole || shareRole === effectiveRole),
   };
+}
+
+/** True when the link is live but its password has not been entered; only used to word the error. */
+export async function isShareLinkLocked(
+  db: D1Database,
+  documentId: string,
+  shareToken: string | null,
+): Promise<boolean> {
+  if (!shareToken) return false;
+  const row = await db
+    .prepare(
+      `SELECT share_expires_at FROM documents
+       WHERE id = ? AND share_token = ? AND share_mode != 'off'
+         AND share_password_hash IS NOT NULL AND deleted_at IS NULL`,
+    )
+    .bind(documentId, shareToken.trim())
+    .first<{ share_expires_at: number | null }>();
+  return row !== null && (!row.share_expires_at || row.share_expires_at >= Date.now());
 }
 
 export async function getDocumentCollaborators(

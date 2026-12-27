@@ -15,6 +15,7 @@ import {
   resolveDocumentAccess,
   type CommentJoinedRow,
 } from '../lib/db';
+import { readShareCredentials } from '../lib/share';
 import { parseJsonBody } from '../lib/validation';
 import { optionalAuth, requireAuth } from '../middleware/auth';
 
@@ -23,10 +24,11 @@ export const commentRoutes = new Hono<AppContextEnv>();
 commentRoutes.get('/:id/comments', optionalAuth, async (c) => {
   const user = c.get('user');
   const documentId = c.req.param('id');
-  const shareToken = c.req.query('shareToken') ?? null;
+  const share = readShareCredentials(c, documentId);
+  const { shareToken } = share;
 
   const access = await resolveDocumentAccess(c.env.DB, documentId, user?.id ?? null, {
-    shareToken,
+    ...share,
     includeDeleted: false,
   });
   if (!access) {
@@ -57,13 +59,13 @@ commentRoutes.get('/:id/comments', optionalAuth, async (c) => {
 commentRoutes.post('/:id/comments', requireAuth, async (c) => {
   const user = c.get('user')!;
   const documentId = c.req.param('id');
-  const shareToken = c.req.query('shareToken') ?? null;
+  const share = readShareCredentials(c, documentId);
 
   const parsed = await parseJsonBody(c, CreateCommentRequestSchema);
   if ('response' in parsed) return parsed.response;
 
   const access = await resolveDocumentAccess(c.env.DB, documentId, user.id, {
-    shareToken,
+    ...share,
     includeDeleted: false,
   });
   if (!access) {
@@ -163,13 +165,13 @@ commentRoutes.patch('/:id/comments/:commentId/resolve', requireAuth, async (c) =
   const user = c.get('user')!;
   const documentId = c.req.param('id');
   const commentId = c.req.param('commentId');
-  const shareToken = c.req.query('shareToken') ?? null;
+  const share = readShareCredentials(c, documentId);
 
   const parsed = await parseJsonBody(c, ResolveCommentRequestSchema);
   if ('response' in parsed) return parsed.response;
 
   const access = await resolveDocumentAccess(c.env.DB, documentId, user.id, {
-    shareToken,
+    ...share,
     includeDeleted: false,
   });
   if (!access) {

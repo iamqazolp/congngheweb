@@ -39,7 +39,12 @@ import {
   toUint8Array,
   verifyPassword,
 } from './lib/crypto';
-import { summarizeYjsState } from './lib/db';
+import { resolveDocumentAccess, summarizeYjsState } from './lib/db';
+import { computeShareUnlockProof, shareUnlockCookieName } from './lib/share';
+import { chatRoutes } from './routes/chat';
+import { commentRoutes } from './routes/comments';
+import { documentRoutes } from './routes/documents';
+import { snapshotRoutes } from './routes/snapshots';
 
 describe('crypto helpers', () => {
   it('hashes and verifies passwords with PBKDF2-SHA256 and random salts', async () => {
@@ -360,5 +365,90 @@ describe('system admin schemas and access guard', () => {
       } as unknown as AppContextEnv['Bindings'],
     );
     expect(guestRes.status).toBe(200);
+  });
+});
+
+describe('password-protected share links', () => {
+  const DOC_ID = 'doc-1';
+  const TOKEN = 'share-token';
+  const HASH = 'stored-hash';
+
+  const createDb = (overrides: Record<string, unknown> = {}, directRole: string | null = null) => {
+    const doc = {
+      id: DOC_ID,
+      title: 'Protected',
+      type: 'doc',
+      owner_id: 'owner-1',
+      org_id: null,
+      share_mode: 'viewer',
+      share_token: TOKEN,
+      share_password_hash: HASH,
+      share_password_salt: 'salt',
+      share_expires_at: null,
+      deleted_at: null,
+      created_at: 1,
+      updated_at: 1,
+      last_opened_at: 1,
+      ...overrides,
+    };
+    return {
+      prepare: (sql: string) => ({
+        bind: () => ({
+          first: async () => {
+            if (sql.includes('FROM document_permissions WHERE')) {
+              return directRole ? { role: directRole } : null;
+            }
+            if (sql.includes('share_password_hash IS NOT NULL')) {
+              return doc.share_password_hash ? { share_expires_at: null } : null;
+            }
+            return sql.includes('FROM documents d') ? doc : null;
+          },
+          all: async () => ({ results: [] }),
+          run: async () => ({ success: true, meta: { changes: 1 } }),
+        }),
+      }),
+    } as unknown as D1Database;
+  };
+
+  it('grants the share role only with a proof for the current password', async () => {
+    const proof = await computeShareUnlockProof(DOC_ID, HASH);
+    const resolve = (db: D1Database, shareUnlockProof?: string | null, userId: string | null = null) =>
+      resolveDocumentAccess(db, DOC_ID, userId, { shareToken: TOKEN, shareUnlockProof });
+
+    expect(await resolve(createDb())).toBeNull();
+    expect(await resolve(createDb(), 'wrong')).toBeNull();
+    expect((await resolve(createDb(), proof))?.role).toBe('viewer');
+
+    // Changing the password invalidates earlier unlocks
+    expect(await resolve(createDb({ share_password_hash: 'new-hash' }), proof)).toBeNull();
+
+    // Links without a password and direct permissions keep working
+    expect((await resolve(createDb({ share_password_hash: null })))?.role).toBe('viewer');
+    expect((await resolve(createDb({}, 'editor'), null, 'member-1'))?.role).toBe('editor');
+  });
+
+  it('blocks every share-token read route until the link is unlocked', async () => {
+    const app = new Hono<AppContextEnv>();
+    for (const routes of [documentRoutes, snapshotRoutes, chatRoutes, commentRoutes]) {
+      app.route('/api/documents', routes);
+    }
+    const proof = await computeShareUnlockProof(DOC_ID, HASH);
+    const get = (path: string, cookie?: string) =>
+      app.fetch(
+        new Request(`http://localhost/api/documents/${DOC_ID}${path}?shareToken=${TOKEN}`, {
+          headers: cookie ? { Cookie: cookie } : {},
+        }),
+        { DB: createDb() } as unknown as AppContextEnv['Bindings'],
+      );
+    const unlockCookie = `${shareUnlockCookieName(DOC_ID)}=${proof}`;
+
+    const locked = await get('');
+    expect(locked.status).toBe(403);
+    expect(((await locked.json()) as { code: string }).code).toBe('SHARE_PASSWORD_REQUIRED');
+    for (const path of ['/snapshots', '/chat', '/comments']) {
+      expect((await get(path)).status, path).toBe(404);
+      expect((await get(path, unlockCookie)).status, path).toBe(200);
+    }
+    expect((await get('', unlockCookie)).status).toBe(200);
   });
 });

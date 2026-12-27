@@ -9,6 +9,7 @@ import {
   resolveDocumentAccess,
   type ChatJoinedRow,
 } from '../lib/db';
+import { readShareCredentials } from '../lib/share';
 import { parseJsonBody } from '../lib/validation';
 import { optionalAuth, requireAuth } from '../middleware/auth';
 
@@ -17,10 +18,11 @@ export const chatRoutes = new Hono<AppContextEnv>();
 chatRoutes.get('/:id/chat', optionalAuth, async (c) => {
   const user = c.get('user');
   const documentId = c.req.param('id');
-  const shareToken = c.req.query('shareToken') ?? null;
+  const share = readShareCredentials(c, documentId);
+  const { shareToken } = share;
 
   const access = await resolveDocumentAccess(c.env.DB, documentId, user?.id ?? null, {
-    shareToken,
+    ...share,
     includeDeleted: false,
   });
   if (!access) {
@@ -53,13 +55,13 @@ chatRoutes.get('/:id/chat', optionalAuth, async (c) => {
 chatRoutes.post('/:id/chat', requireAuth, async (c) => {
   const user = c.get('user')!;
   const documentId = c.req.param('id');
-  const shareToken = c.req.query('shareToken') ?? null;
+  const share = readShareCredentials(c, documentId);
 
   const parsed = await parseJsonBody(c, CreateChatMessageRequestSchema);
   if ('response' in parsed) return parsed.response;
 
   const access = await resolveDocumentAccess(c.env.DB, documentId, user.id, {
-    shareToken,
+    ...share,
     includeDeleted: false,
   });
   if (!access) {

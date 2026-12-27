@@ -3,6 +3,7 @@ import { cors } from 'hono/cors';
 import { HTTPException } from 'hono/http-exception';
 import type { AppContextEnv } from './env';
 import { resolveDocumentAccess } from './lib/db';
+import { readShareCredentials } from './lib/share';
 import { extractAuthToken, resolveSessionUser } from './middleware/auth';
 import { authRoutes } from './routes/auth';
 import { userRoutes } from './routes/users';
@@ -82,19 +83,19 @@ app.get('/ws/rooms/:documentId', async (c) => {
   }
 
   const documentId = c.req.param('documentId');
-  const shareToken = c.req.query('shareToken') ?? null;
+  const share = readShareCredentials(c, documentId);
 
   const authToken = extractAuthToken(c);
   const resolvedSession = authToken ? await resolveSessionUser(c.env.DB, authToken) : null;
   const user = resolvedSession?.user ?? null;
 
   const access = await resolveDocumentAccess(c.env.DB, documentId, user?.id ?? null, {
-    shareToken,
+    ...share,
     includeDeleted: false,
   });
 
   if (!access) {
-    if (!user && !shareToken) {
+    if (!user && !share.shareToken) {
       return c.json({ error: 'Authentication required' }, 401);
     }
     return c.json({ error: 'Access denied' }, 403);

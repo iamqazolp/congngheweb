@@ -1,5 +1,4 @@
 import { Hono } from 'hono';
-import { getCookie } from 'hono/cookie';
 import * as Y from 'yjs';
 import {
   canEdit,
@@ -23,15 +22,16 @@ import {
   fetchRoomState,
   getDocumentCollaborators,
   getOrgMembership,
+  isShareLinkLocked,
   logActivity,
   mapDocument,
   resolveDocumentAccess,
   seedRoomState,
   type DocumentRow,
 } from '../lib/db';
+import { readShareCredentials } from '../lib/share';
 import { parseJsonBody } from '../lib/validation';
 import { optionalAuth, requireAuth } from '../middleware/auth';
-import { computeShareUnlockProof, shareUnlockCookieName } from './permissions';
 
 export const documentRoutes = new Hono<AppContextEnv>();
 
@@ -277,10 +277,11 @@ documentRoutes.post('/', requireAuth, async (c) => {
 documentRoutes.get('/:id', optionalAuth, async (c) => {
   const user = c.get('user');
   const documentId = c.req.param('id');
-  const shareToken = c.req.query('shareToken') ?? null;
+  const share = readShareCredentials(c, documentId);
+  const { shareToken } = share;
 
   const access = await resolveDocumentAccess(c.env.DB, documentId, user?.id ?? null, {
-    shareToken,
+    ...share,
     includeDeleted: false,
   });
 
@@ -288,16 +289,7 @@ documentRoutes.get('/:id', optionalAuth, async (c) => {
     if (!user && !shareToken) {
       return c.json({ error: 'Authentication required' }, 401);
     }
-    return c.json({ error: 'Document not found or access denied' }, 404);
-  }
-
-  if (access.grantedByShareToken && access.document.share_password_hash) {
-    const cookieProof = getCookie(c, shareUnlockCookieName(access.document.id));
-    const expectedProof = await computeShareUnlockProof(
-      access.document.id,
-      access.document.share_password_hash,
-    );
-    if (!cookieProof || cookieProof !== expectedProof) {
+    if (await isShareLinkLocked(c.env.DB, documentId, shareToken)) {
       return c.json(
         {
           error: 'This shared document is password-protected',
@@ -307,6 +299,7 @@ documentRoutes.get('/:id', optionalAuth, async (c) => {
         403,
       );
     }
+    return c.json({ error: 'Document not found or access denied' }, 404);
   }
 
   // Update last_opened_at
@@ -414,10 +407,10 @@ documentRoutes.patch('/:id', requireAuth, async (c) => {
 documentRoutes.post('/:id/duplicate', requireAuth, async (c) => {
   const user = c.get('user')!;
   const sourceId = c.req.param('id');
-  const shareToken = c.req.query('shareToken') ?? null;
+  const share = readShareCredentials(c, sourceId);
 
   const access = await resolveDocumentAccess(c.env.DB, sourceId, user.id, {
-    shareToken,
+    ...share,
     includeDeleted: false,
   });
   if (!access) {

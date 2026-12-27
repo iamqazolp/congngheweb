@@ -14,6 +14,7 @@ import {
   summarizeYjsState,
   type SnapshotJoinedRow,
 } from '../lib/db';
+import { readShareCredentials } from '../lib/share';
 import { optionalAuth, requireAuth } from '../middleware/auth';
 
 export const snapshotRoutes = new Hono<AppContextEnv>();
@@ -21,10 +22,11 @@ export const snapshotRoutes = new Hono<AppContextEnv>();
 snapshotRoutes.get('/:id/snapshots', optionalAuth, async (c) => {
   const user = c.get('user');
   const documentId = c.req.param('id');
-  const shareToken = c.req.query('shareToken') ?? null;
+  const share = readShareCredentials(c, documentId);
+  const { shareToken } = share;
 
   const access = await resolveDocumentAccess(c.env.DB, documentId, user?.id ?? null, {
-    shareToken,
+    ...share,
     includeDeleted: false,
   });
   if (!access) {
@@ -57,7 +59,7 @@ snapshotRoutes.get('/:id/snapshots', optionalAuth, async (c) => {
 snapshotRoutes.post('/:id/snapshots', requireAuth, async (c) => {
   const user = c.get('user')!;
   const documentId = c.req.param('id');
-  const shareToken = c.req.query('shareToken') ?? null;
+  const share = readShareCredentials(c, documentId);
 
   let label = '';
   try {
@@ -74,7 +76,7 @@ snapshotRoutes.post('/:id/snapshots', requireAuth, async (c) => {
   }
 
   const access = await resolveDocumentAccess(c.env.DB, documentId, user.id, {
-    shareToken,
+    ...share,
     includeDeleted: false,
   });
   if (!access) {
@@ -126,10 +128,10 @@ snapshotRoutes.post('/:id/snapshots/:snapId/restore', requireAuth, async (c) => 
   const user = c.get('user')!;
   const documentId = c.req.param('id');
   const snapId = c.req.param('snapId');
-  const shareToken = c.req.query('shareToken') ?? null;
+  const share = readShareCredentials(c, documentId);
 
   const access = await resolveDocumentAccess(c.env.DB, documentId, user.id, {
-    shareToken,
+    ...share,
     includeDeleted: false,
   });
   if (!access) {

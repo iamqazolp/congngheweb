@@ -11,7 +11,7 @@ import {
   UpdateShareLinkRequestSchema,
 } from '@collabstudio/shared';
 import type { AppContextEnv } from '../env';
-import { generateId, generateShareToken, hashPassword, sha256Hex, verifyPassword } from '../lib/crypto';
+import { generateId, generateShareToken, hashPassword, verifyPassword } from '../lib/crypto';
 import {
   broadcastRoomEvent,
   createNotification,
@@ -22,16 +22,9 @@ import {
   type DocumentRow,
   type UserRow,
 } from '../lib/db';
+import { computeShareUnlockProof, shareUnlockCookieName } from '../lib/share';
 import { parseJsonBody } from '../lib/validation';
 import { optionalAuth, requireAuth } from '../middleware/auth';
-
-export function shareUnlockCookieName(docId: string): string {
-  return `collab_share_unlock_${docId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
-}
-
-export async function computeShareUnlockProof(docId: string, passwordHash: string): Promise<string> {
-  return sha256Hex(`${docId}:${passwordHash}`);
-}
 
 export const permissionRoutes = new Hono<AppContextEnv>();
 
@@ -477,6 +470,7 @@ shareRoutes.get('/:token', optionalAuth, async (c) => {
     directAccess ??
     (await resolveDocumentAccess(c.env.DB, row.id, user?.id ?? null, {
       shareToken: token,
+      shareUnlockProof: getCookie(c, shareUnlockCookieName(row.id)) ?? null,
       includeDeleted: false,
     }));
 
@@ -530,6 +524,7 @@ shareRoutes.post('/:token/unlock', optionalAuth, async (c) => {
     return c.json({ error: 'This share link has expired', code: 'SHARE_EXPIRED' }, 410);
   }
 
+  let shareUnlockProof: string | null = null;
   if (row.share_password_hash && row.share_password_salt) {
     const valid = await verifyPassword(
       parsed.data.password,
@@ -540,9 +535,9 @@ shareRoutes.post('/:token/unlock', optionalAuth, async (c) => {
       return c.json({ error: 'Incorrect share link password', code: 'INVALID_SHARE_PASSWORD' }, 403);
     }
 
-    const proof = await computeShareUnlockProof(row.id, row.share_password_hash);
+    shareUnlockProof = await computeShareUnlockProof(row.id, row.share_password_hash);
     const isHttps = c.req.url.startsWith('https://');
-    setCookie(c, shareUnlockCookieName(row.id), proof, {
+    setCookie(c, shareUnlockCookieName(row.id), shareUnlockProof, {
       httpOnly: true,
       path: '/',
       sameSite: 'Lax',
@@ -554,6 +549,7 @@ shareRoutes.post('/:token/unlock', optionalAuth, async (c) => {
   const user = c.get('user');
   const access = await resolveDocumentAccess(c.env.DB, row.id, user?.id ?? null, {
     shareToken: token,
+    shareUnlockProof,
     includeDeleted: false,
   });
 
