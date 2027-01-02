@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Browser checks for large content and slow connections. Needs the same local servers as e2e-verify.py.
-The local server accepts WebSocket messages of any size, so Cloudflare's 1 MiB limit is imitated here.
+Messages above 1 MiB are dropped here, to prove that large content does not depend on them.
 """
 
 import importlib.util
@@ -35,7 +35,7 @@ def limit_messages(page, sizes):
         def forward(send):
             def handle(message):
                 sizes.append(len(message))
-                if len(message) <= MIB:  # Cloudflare refuses larger ones
+                if len(message) <= MIB:
                     send(message)
 
             return handle

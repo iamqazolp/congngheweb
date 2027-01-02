@@ -15,7 +15,7 @@ export const MSG_ROOM_EVENT = 2;
 export const MSG_ACK = 3;
 export const MSG_PART = 4;
 
-/** Cloudflare refuses WebSocket messages above 1 MiB, so larger frames are sent in pieces. */
+/** Larger frames are sent in pieces, so no WebSocket message comes near a size limit on the way. */
 export const MAX_MESSAGE_BYTES = 512 * 1024;
 /** Largest frame that is put back together. Room storage ends well below this. */
 const MAX_JOINED_BYTES = 16 * 1024 * 1024;
