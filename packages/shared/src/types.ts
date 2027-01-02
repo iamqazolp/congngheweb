@@ -203,6 +203,22 @@ export const DocumentCommentSchema = z.object({
 });
 export type DocumentComment = z.infer<typeof DocumentCommentSchema>;
 
+/** Largest single file that can be attached to a document. */
+export const MAX_FILE_BYTES = 25 * 1024 * 1024;
+/** Total size of all files attached to one document. */
+export const MAX_DOCUMENT_FILES_BYTES = 250 * 1024 * 1024;
+
+export const DocumentFileSchema = z.object({
+  id: z.string(),
+  documentId: z.string(),
+  name: z.string(),
+  size: z.number(),
+  uploadedBy: z.string().nullable(),
+  uploaderName: z.string(),
+  createdAt: z.number(),
+});
+export type DocumentFile = z.infer<typeof DocumentFileSchema>;
+
 export const NotificationSchema = z.object({
   id: z.string(),
   userId: z.string(),
@@ -312,6 +328,14 @@ export const UpdateProfileRequestSchema = z.object({
   newPassword: z.string().min(8).max(128).optional(),
 });
 export type UpdateProfileRequest = z.infer<typeof UpdateProfileRequestSchema>;
+
+export const DeleteAccountRequestSchema = z.object({
+  /** The caller's own username, typed again to confirm. */
+  username: z.string().trim().min(1).max(64),
+  /** Required for accounts that sign in with a password. */
+  password: z.string().max(128).optional(),
+});
+export type DeleteAccountRequest = z.infer<typeof DeleteAccountRequestSchema>;
 
 export const CreateFolderRequestSchema = z.object({
   name: z.string().trim().min(1, 'Folder name is required').max(64),

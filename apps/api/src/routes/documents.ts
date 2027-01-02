@@ -19,6 +19,7 @@ import type { AppContextEnv } from '../env';
 import { generateId } from '../lib/crypto';
 import {
   broadcastRoomEvent,
+  deleteDocumentsWithContent,
   fetchRoomState,
   getDocumentCollaborators,
   getOrgMembership,
@@ -481,7 +482,9 @@ documentRoutes.delete('/:id', requireAuth, async (c) => {
   }
 
   if (permanent) {
-    await c.env.DB.prepare('DELETE FROM documents WHERE id = ?').bind(documentId).run();
+    await deleteDocumentsWithContent(c.env, { documentId }, () =>
+      c.env.DB.prepare('DELETE FROM documents WHERE id = ?').bind(documentId).run(),
+    );
     await logActivity(c.env.DB, {
       userId: user.id,
       documentId: null,

@@ -21,6 +21,7 @@ import { Avatar } from '@/components/ui/Avatar';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { Modal } from '@/components/ui/Modal';
 import { useToast } from '@/components/ui/Toast';
 import { VerifyEmailModal } from '@/components/studio/VerifyEmailModal';
 import { UpgradeGuestModal } from '@/components/studio/UpgradeGuestModal';
@@ -60,6 +61,14 @@ export function AccountPage() {
   const [revokingOthers, setRevokingOthers] = useState(false);
   const [verifyModalOpen, setVerifyModalOpen] = useState(false);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+
+  // Delete account state
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteUsername, setDeleteUsername] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const deleteNeedsPassword = user?.authProvider === 'local' && !user.isGuest;
 
   useEffect(() => {
     void refreshMe();
@@ -199,6 +208,32 @@ export function AccountPage() {
       setPasswordError(err instanceof Error ? err.message : 'Unable to update password.');
     } finally {
       setSavingPassword(false);
+    }
+  };
+
+  const closeDeleteModal = () => {
+    setDeleteModalOpen(false);
+    setDeleteUsername('');
+    setDeletePassword('');
+    setDeleteError(null);
+  };
+
+  const handleDeleteAccount = async (e: FormEvent) => {
+    e.preventDefault();
+    setDeleteError(null);
+    setDeletingAccount(true);
+    try {
+      await api.deleteAccount({
+        username: deleteUsername,
+        ...(deleteNeedsPassword ? { password: deletePassword } : {}),
+      });
+      toast({ tone: 'success', title: t('deleteAccount.done') });
+      await logout();
+      navigate('/auth', { replace: true });
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Unable to delete account.');
+    } finally {
+      setDeletingAccount(false);
     }
   };
 
@@ -546,7 +581,66 @@ export function AccountPage() {
             </ul>
           )}
         </section>
+
+        {/* Delete Account (administrators must be demoted or removed by another administrator) */}
+        {user && user.systemRole !== 'admin' && (
+          <section className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-danger/30 bg-surface p-6">
+            <div className="min-w-0 max-w-xl">
+              <h2 className="font-display text-[20px] font-semibold text-ink">
+                {t('deleteAccount.title')}
+              </h2>
+              <p className="mt-1 text-[13.5px] text-ink-secondary">{t('deleteAccount.subtitle')}</p>
+            </div>
+            <Button variant="danger" size="md" onClick={() => setDeleteModalOpen(true)}>
+              {t('deleteAccount.action')}
+            </Button>
+          </section>
+        )}
       </main>
+
+      <Modal
+        open={deleteModalOpen}
+        onClose={closeDeleteModal}
+        title={t('deleteAccount.title')}
+        description={t('deleteAccount.subtitle')}
+      >
+        <form className="space-y-4" onSubmit={(e) => void handleDeleteAccount(e)}>
+          <Input
+            label={`${t('deleteAccount.username')} (${user?.username ?? ''})`}
+            autoComplete="off"
+            value={deleteUsername}
+            onChange={(e) => setDeleteUsername(e.target.value)}
+            error={deleteNeedsPassword ? undefined : (deleteError ?? undefined)}
+          />
+          {deleteNeedsPassword && (
+            <Input
+              label={t('deleteAccount.password')}
+              type="password"
+              autoComplete="current-password"
+              value={deletePassword}
+              onChange={(e) => setDeletePassword(e.target.value)}
+              error={deleteError ?? undefined}
+            />
+          )}
+          <div className="flex justify-end gap-2 border-t border-border pt-4">
+            <Button type="button" variant="ghost" size="md" onClick={closeDeleteModal}>
+              {t('deleteAccount.cancel')}
+            </Button>
+            <Button
+              type="submit"
+              variant="danger"
+              size="md"
+              loading={deletingAccount}
+              disabled={
+                deleteUsername.trim().toLowerCase() !== user?.username.toLowerCase() ||
+                (deleteNeedsPassword && !deletePassword)
+              }
+            >
+              {t('deleteAccount.action')}
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       <VerifyEmailModal open={verifyModalOpen} onClose={() => setVerifyModalOpen(false)} />
       <UpgradeGuestModal

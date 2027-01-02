@@ -44,6 +44,7 @@ import { computeShareUnlockProof, shareUnlockCookieName } from './lib/share';
 import { chatRoutes } from './routes/chat';
 import { commentRoutes } from './routes/comments';
 import { documentRoutes } from './routes/documents';
+import { attachmentHeader, cleanFileName } from './routes/files';
 import { snapshotRoutes } from './routes/snapshots';
 
 describe('crypto helpers', () => {
@@ -450,5 +451,21 @@ describe('password-protected share links', () => {
       expect((await get(path, unlockCookie)).status, path).toBe(200);
     }
     expect((await get('', unlockCookie)).status).toBe(200);
+  });
+});
+
+describe('uploaded file names', () => {
+  it('removes path parts, control characters and direction overrides', () => {
+    expect(cleanFileName('../../etc/passwd')).toBe('.._.._etc_passwd');
+    expect(cleanFileName('a\r\nb\u202Efdp.exe')).toBe('abfdp.exe');
+    expect(cleanFileName(' \n ')).toBe('');
+    expect(Array.from(cleanFileName('đ'.repeat(500)))).toHaveLength(180);
+  });
+
+  it('keeps Vietnamese names and cannot break out of the header', () => {
+    const header = attachmentHeader('Bài "1".pdf');
+    expect(header).toBe(
+      `attachment; filename="B_i _1_.pdf"; filename*=UTF-8''B%C3%A0i%20%221%22.pdf`,
+    );
   });
 });

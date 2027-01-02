@@ -50,6 +50,8 @@ import type {
   UpdateOrgMemberRequest,
   UpdateOrganizationRequest,
   UpdatePermissionRequest,
+  DeleteAccountRequest,
+  DocumentFile,
   UpdateProfileRequest,
   UpdateShareLinkRequest,
   UpgradeGuestRequest,
@@ -147,6 +149,19 @@ export interface ListDocumentsParams {
   q?: string;
 }
 
+function filesPath(
+  documentId: string,
+  fileId: string,
+  query: { shareToken?: string | null; name?: string },
+): string {
+  const params = new URLSearchParams();
+  if (query.name) params.set('name', query.name);
+  if (query.shareToken) params.set('shareToken', query.shareToken);
+  const qs = params.toString();
+  const base = `/api/documents/${encodeURIComponent(documentId)}/files`;
+  return `${base}${fileId ? `/${encodeURIComponent(fileId)}` : ''}${qs ? `?${qs}` : ''}`;
+}
+
 export const api = {
   // Auth & Users
   authProviders: () => apiFetch<AuthProvidersResponse>('/api/auth/providers'),
@@ -208,6 +223,11 @@ export const api = {
   updateProfile: (data: UpdateProfileRequest) =>
     apiFetch<MeResponse>('/api/auth/profile', {
       method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  deleteAccount: (data: DeleteAccountRequest) =>
+    apiFetch<{ ok: boolean }>('/api/auth/me', {
+      method: 'DELETE',
       body: JSON.stringify(data),
     }),
   searchUsers: (q: string) =>
@@ -476,6 +496,44 @@ export const api = {
   deleteCustomTemplate: (templateId: string) =>
     apiFetch<{ ok: boolean }>(`/api/templates/${encodeURIComponent(templateId)}`, {
       method: 'DELETE',
+    }),
+
+  // Files attached to a document
+  listFiles: (documentId: string, shareToken?: string | null) =>
+    apiFetch<{ files: DocumentFile[] }>(filesPath(documentId, '', { shareToken })),
+  fileUrl: (documentId: string, fileId: string, shareToken?: string | null) =>
+    filesPath(documentId, fileId, { shareToken }),
+  deleteFile: (documentId: string, fileId: string, shareToken?: string | null) =>
+    apiFetch<{ ok: boolean }>(filesPath(documentId, fileId, { shareToken }), { method: 'DELETE' }),
+  /** XMLHttpRequest because fetch cannot report upload progress. */
+  uploadFile: (
+    documentId: string,
+    file: File,
+    shareToken: string | null | undefined,
+    onProgress: (percent: number) => void,
+  ) =>
+    new Promise<{ file: DocumentFile }>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', filesPath(documentId, '', { shareToken, name: file.name }));
+      const authToken = getStoredToken();
+      if (authToken) xhr.setRequestHeader('Authorization', `Bearer ${authToken}`);
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.responseType = 'json';
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
+      };
+      xhr.onload = () => {
+        const body = xhr.response as { file?: DocumentFile; error?: string; code?: string } | null;
+        if (xhr.status >= 200 && xhr.status < 300 && body?.file) {
+          resolve({ file: body.file });
+        } else {
+          reject(
+            new ApiError(body?.error ?? `Upload failed (${xhr.status})`, xhr.status, body?.code),
+          );
+        }
+      };
+      xhr.onerror = () => reject(new ApiError('Connection lost during upload', 0));
+      xhr.send(file);
     }),
 
   // Media Upload (R2 or inline fallback)

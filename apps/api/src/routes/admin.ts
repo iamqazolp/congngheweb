@@ -12,7 +12,7 @@ import {
   type SystemRole,
 } from '@collabstudio/shared';
 import type { AppContextEnv } from '../env';
-import { logActivity } from '../lib/db';
+import { deleteDocumentsWithContent, logActivity } from '../lib/db';
 import { isGoogleOAuthConfigured, isMailConfigured } from '../lib/mailer';
 import { parseJsonBody } from '../lib/validation';
 import { requireAdmin } from '../middleware/auth';
@@ -270,7 +270,9 @@ adminRoutes.delete('/users/:userId', async (c) => {
     return c.json({ error: 'User not found' }, 404);
   }
 
-  await c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(targetId).run();
+  await deleteDocumentsWithContent(c.env, { ownerId: targetId }, () =>
+    c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(targetId).run(),
+  );
 
   await logActivity(c.env.DB, {
     userId: admin.id,
@@ -410,7 +412,9 @@ adminRoutes.delete('/documents/:docId', async (c) => {
     return c.json({ error: 'Document not found' }, 404);
   }
 
-  await c.env.DB.prepare('DELETE FROM documents WHERE id = ?').bind(docId).run();
+  await deleteDocumentsWithContent(c.env, { documentId: docId }, () =>
+    c.env.DB.prepare('DELETE FROM documents WHERE id = ?').bind(docId).run(),
+  );
 
   await logActivity(c.env.DB, {
     userId: admin.id,

@@ -14,12 +14,14 @@ import { snapshotRoutes } from './routes/snapshots';
 import { chatRoutes } from './routes/chat';
 import { organizationRoutes } from './routes/organizations';
 import { commentRoutes } from './routes/comments';
+import { fileRoutes } from './routes/files';
 import { notificationRoutes } from './routes/notifications';
 import { templateRoutes } from './routes/templates';
 import { mediaRoutes } from './routes/media';
 import { adminRoutes } from './routes/admin';
 
 export { CollabRoom } from './collab-room';
+export { FileStore } from './file-store';
 
 const app = new Hono<AppContextEnv>();
 
@@ -68,6 +70,7 @@ app.route('/api/documents', permissionRoutes);
 app.route('/api/documents', snapshotRoutes);
 app.route('/api/documents', chatRoutes);
 app.route('/api/documents', commentRoutes);
+app.route('/api/documents', fileRoutes);
 app.route('/api/share', shareRoutes);
 app.route('/api/orgs', organizationRoutes);
 app.route('/api/notifications', notificationRoutes);
@@ -107,6 +110,7 @@ app.get('/ws/rooms/:documentId', async (c) => {
   headers.set('X-User-Name', user?.displayName ?? 'Guest');
   headers.set('X-User-Color', user?.avatarColor ?? '#475569');
   headers.set('X-User-Role', access.role);
+  headers.set('X-Document-Id', documentId);
 
   const forwardReq = new Request(c.req.raw.url, {
     method: 'GET',

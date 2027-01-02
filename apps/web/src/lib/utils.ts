@@ -26,6 +26,12 @@ export function formatRelativeTime(epochMs: number): string {
   });
 }
 
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${Number((bytes / 1024 / 1024).toFixed(1))} MB`;
+}
+
 export function formatTime(epochMs: number): string {
   return new Date(epochMs).toLocaleTimeString(undefined, {
     hour: '2-digit',

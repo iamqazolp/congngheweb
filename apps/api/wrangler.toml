@@ -17,9 +17,17 @@ migrations_dir = "migrations"
 name = "COLLAB_ROOM"
 class_name = "CollabRoom"
 
+[[durable_objects.bindings]]
+name = "FILE_STORE"
+class_name = "FileStore"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["CollabRoom"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["FileStore"]
 
 [assets]
 directory = "../web/dist"

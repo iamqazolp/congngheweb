@@ -12,6 +12,7 @@ import {
   Loader2,
   MessageSquare,
   MessageSquareText,
+  Paperclip,
   Play,
   RefreshCw,
   Share2,
@@ -42,11 +43,12 @@ import { DocTypeBadge, ROLE_LABELS } from '@/components/studio/DocTypeBadge';
 import { ShareModal } from '@/components/studio/ShareModal';
 import { ChatDrawer } from '@/components/studio/ChatDrawer';
 import { CommentsDrawer } from '@/components/studio/CommentsDrawer';
+import { FilesDrawer } from '@/components/studio/FilesDrawer';
 import { HistoryDrawer } from '@/components/studio/HistoryDrawer';
 import { NotificationBell } from '@/components/studio/NotificationBell';
 import { cn } from '@/lib/utils';
 
-type ActiveDrawer = 'chat' | 'comments' | 'history' | null;
+type ActiveDrawer = 'chat' | 'comments' | 'files' | 'history' | null;
 
 function downloadTextFile(filename: string, content: string, mime: string) {
   const blob = new Blob([content], { type: mime });
@@ -63,17 +65,23 @@ function downloadTextFile(filename: string, content: string, mime: string) {
 function SyncStatusPill({
   status,
   synced,
+  saving,
   offlineReady,
 }: {
   status: ConnectionStatus;
   synced: boolean;
+  saving: boolean;
   offlineReady: boolean;
 }) {
   let label = 'Syncing';
   let toneClass = 'bg-muted text-ink-secondary border-border';
   let Icon = RefreshCw;
 
-  if (status === 'connected' && synced) {
+  if (status === 'connected' && synced && saving) {
+    label = 'Saving';
+    toneClass = 'bg-brand-soft text-brand border-brand/20';
+    Icon = RefreshCw;
+  } else if (status === 'connected' && synced) {
     label = 'Synced';
     toneClass = 'bg-success-soft text-success border-success/20';
     Icon = CheckCircle2;
@@ -149,6 +157,7 @@ function EditorRoom({
   const [tplDesc, setTplDesc] = useState('');
   const [savingTpl, setSavingTpl] = useState(false);
 
+  const [filesVersion, setFilesVersion] = useState(0);
   const activeDrawerRef = useRef<ActiveDrawer>(null);
   activeDrawerRef.current = activeDrawer;
 
@@ -216,8 +225,19 @@ function EditorRoom({
         toast({
           tone: 'info',
           title: 'Version restored',
-          description: `${event.restoredByName} restored "${event.label}".`,
+          description: event.whileAway
+            ? `${event.restoredByName} restored "${event.label}" while you were away. This device now shows that version.`
+            : `${event.restoredByName} restored "${event.label}".`,
         });
+      } else if (event.type === 'document_deleted') {
+        toast({
+          tone: 'danger',
+          title: 'File deleted',
+          description: 'The owner permanently deleted this file.',
+        });
+        navigate('/', { replace: true });
+      } else if (event.type === 'files_updated') {
+        setFilesVersion((v) => v + 1);
       } else if (event.type === 'comment_updated') {
         void loadComments();
       }
@@ -225,7 +245,7 @@ function EditorRoom({
     [appendUniqueMessage, doc, loadComments, navigate, onDocChange, onRoleChange, toast, user?.id],
   );
 
-  const { ydoc, provider, status, synced, offlineReady, collaborators } = useYjsRoom({
+  const { ydoc, provider, status, synced, saving, offlineReady, collaborators } = useYjsRoom({
     documentId: doc.id,
     token,
     shareToken,
@@ -288,7 +308,7 @@ function EditorRoom({
     }
   };
 
-  const toggleDrawer = (drawer: 'chat' | 'comments' | 'history') => {
+  const toggleDrawer = (drawer: Exclude<ActiveDrawer, null>) => {
     setActiveDrawer((prev) => {
       const next = prev === drawer ? null : drawer;
       if (next === 'chat') setUnreadCount(0);
@@ -526,7 +546,12 @@ function EditorRoom({
             )}
           />
 
-          <SyncStatusPill status={status} synced={synced} offlineReady={offlineReady} />
+          <SyncStatusPill
+            status={status}
+            synced={synced}
+            saving={saving}
+            offlineReady={offlineReady}
+          />
         </div>
 
         {/* Right: Collaborators + Present + Export + History + Chat + Share */}
@@ -600,6 +625,17 @@ function EditorRoom({
             onClick={() => toggleDrawer('history')}
           >
             <History className="h-4 w-4" />
+          </Button>
+
+          <Button
+            variant={activeDrawer === 'files' ? 'secondary' : 'ghost'}
+            size="icon"
+            title="Files"
+            aria-label="Files"
+            aria-pressed={activeDrawer === 'files'}
+            onClick={() => toggleDrawer('files')}
+          >
+            <Paperclip className="h-4 w-4" />
           </Button>
 
           <button
@@ -718,6 +754,15 @@ function EditorRoom({
         onMessageSent={appendUniqueMessage}
       />
 
+      <FilesDrawer
+        open={activeDrawer === 'files'}
+        onClose={() => setActiveDrawer(null)}
+        documentId={doc.id}
+        role={role}
+        isGuest={user?.isGuest ?? true}
+        shareToken={shareToken}
+        version={filesVersion}
+      />
       <HistoryDrawer
         open={activeDrawer === 'history'}
         onClose={() => setActiveDrawer(null)}

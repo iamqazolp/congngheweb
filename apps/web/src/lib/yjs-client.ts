@@ -6,12 +6,14 @@ import * as syncProtocol from 'y-protocols/sync';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import { IndexeddbPersistence } from 'y-indexeddb';
 import {
+  MSG_ACK,
   MSG_AWARENESS,
   MSG_ROOM_EVENT,
   MSG_SYNC,
   canEdit,
   decodeRoomEventPayload,
   unwrapWireFrame,
+  WS_CLOSE_DOCUMENT_DELETED,
   wrapWireFrame,
   type Role,
   type RoomEvent,
@@ -61,6 +63,8 @@ export interface UseYjsRoomResult {
   awareness: awarenessProtocol.Awareness;
   status: ConnectionStatus;
   synced: boolean;
+  /** True while the server has not confirmed storing the latest local edits. */
+  saving: boolean;
   offlineReady: boolean;
   collaborators: AwarenessUser[];
   lastEvent: RoomEvent | null;
@@ -72,6 +76,8 @@ interface RoomSession {
   awareness: awarenessProtocol.Awareness;
   generation: number;
   restored: boolean;
+  /** Restore epoch this copy came from; null until the local copy or the server tells us. */
+  epoch: number | null;
 }
 
 interface RawSnapshotRestoredEvent {
@@ -82,11 +88,18 @@ interface RawSnapshotRestoredEvent {
   restoredByName?: string;
   timestamp?: number;
   stateBase64?: string;
+  epoch?: number;
+  whileAway?: boolean;
 }
 
 const textDecoder = new TextDecoder();
 const MAX_BACKOFF_MS = 10_000;
 const BASE_BACKOFF_MS = 1_000;
+const EPOCH_KEY = 'epoch';
+/** How long an edit may stay unconfirmed before the status changes to "Saving". */
+const SAVING_LABEL_DELAY_MS = 300;
+/** Connect anyway if the browser never opens IndexedDB (blocked or unavailable). */
+const LOCAL_COPY_TIMEOUT_MS = 3_000;
 
 function base64ToUint8Array(base64: string): Uint8Array {
   const binary = atob(base64);
@@ -101,12 +114,20 @@ function getIdbKey(documentId: string): string {
   return `collabstudio-room-${documentId}`;
 }
 
-function buildWsUrl(documentId: string, token?: string | null, shareToken?: string | null): string {
+function buildWsUrl(
+  documentId: string,
+  epoch: number | null,
+  token?: string | null,
+  shareToken?: string | null,
+): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const params = new URLSearchParams();
   params.set('token', token ?? '');
   if (shareToken) {
     params.set('shareToken', shareToken);
+  }
+  if (epoch !== null) {
+    params.set('epoch', String(epoch));
   }
   return `${protocol}//${window.location.host}/ws/rooms/${encodeURIComponent(documentId)}?${params.toString()}`;
 }
@@ -204,6 +225,7 @@ function createRoomSession(
   documentId: string,
   generation: number,
   initialState?: Uint8Array,
+  epoch: number | null = null,
 ): RoomSession {
   const ydoc = new Y.Doc();
   if (initialState && initialState.byteLength > 0) {
@@ -216,6 +238,7 @@ function createRoomSession(
     awareness,
     generation,
     restored: Boolean(initialState),
+    epoch,
   };
 }
 
@@ -236,6 +259,7 @@ export function useYjsRoom(options: UseYjsRoomOptions): UseYjsRoomResult {
     typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'connecting',
   );
   const [synced, setSynced] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [offlineReady, setOfflineReady] = useState(false);
   const [lastEvent, setLastEvent] = useState<RoomEvent | null>(null);
   const [collaborators, setCollaborators] = useState<AwarenessUser[]>(() => [
@@ -307,7 +331,27 @@ export function useYjsRoom(options: UseYjsRoomOptions): UseYjsRoomResult {
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
     let reconnectAttempt = 0;
+    let epoch = activeSession.epoch;
+    // Sync updates sent but not yet confirmed by the server on the current connection
+    let unconfirmed = 0;
+    let savingTimer: number | null = null;
 
+    const setUnconfirmed = (count: number) => {
+      unconfirmed = Math.max(0, count);
+      if (unconfirmed > 0) {
+        if (savingTimer === null) {
+          savingTimer = window.setTimeout(() => setSaving(true), SAVING_LABEL_DELAY_MS);
+        }
+        return;
+      }
+      if (savingTimer !== null) {
+        window.clearTimeout(savingTimer);
+        savingTimer = null;
+      }
+      setSaving(false);
+    };
+
+    setUnconfirmed(0);
     setSynced(false);
     setOfflineReady(false);
 
@@ -316,17 +360,30 @@ export function useYjsRoom(options: UseYjsRoomOptions): UseYjsRoomResult {
     const persistence = new IndexeddbPersistence(dbKey, ydoc);
     persistenceRef.current = persistence;
 
-    persistence.whenSynced
-      .then(() => {
-        if (!disposed) {
-          setOfflineReady(true);
-        }
-      })
-      .catch(() => {
-        if (!disposed) {
-          setOfflineReady(true);
-        }
+    const rememberEpoch = (next: number) => {
+      epoch = next;
+      void persistence.set(EPOCH_KEY, next).catch(() => {
+        // Without IndexedDB there is no local copy that could go stale
       });
+    };
+
+    // The server must know which epoch our copy belongs to before any sync frame is exchanged,
+    // so the local copy is loaded first. Copies saved before epochs existed count as epoch 0.
+    const loadLocalCopy = async () => {
+      await persistence.whenSynced;
+      if (disposed) return;
+      setOfflineReady(true);
+      if (epoch !== null) {
+        rememberEpoch(epoch);
+        return;
+      }
+      const stored: unknown = await persistence.get(EPOCH_KEY);
+      if (typeof stored === 'number') {
+        epoch = stored;
+      } else if (ydoc.store.clients.size > 0) {
+        epoch = 0;
+      }
+    };
 
     // Helper: send binary frame if WS is open
     const sendFrame = (frame: Uint8Array) => {
@@ -348,6 +405,7 @@ export function useYjsRoom(options: UseYjsRoomOptions): UseYjsRoomResult {
 
       const encoder = encoding.createEncoder();
       syncProtocol.writeUpdate(encoder, update);
+      setUnconfirmed(unconfirmed + 1);
       sendFrame(wrapWireFrame(MSG_SYNC, encoding.toUint8Array(encoder)));
     };
 
@@ -413,6 +471,7 @@ export function useYjsRoom(options: UseYjsRoomOptions): UseYjsRoomResult {
         restoredBy: raw.restoredBy ?? 'unknown',
         restoredByName: raw.restoredByName ?? 'Collaborator',
         timestamp: typeof raw.timestamp === 'number' ? raw.timestamp : Date.now(),
+        whileAway: raw.whileAway === true,
       };
 
       let restoredBytes: Uint8Array | undefined;
@@ -438,7 +497,12 @@ export function useYjsRoom(options: UseYjsRoomOptions): UseYjsRoomResult {
 
       // Replace Y.Doc & Awareness atomically so editors rebind cleanly
       generationRef.current += 1;
-      const nextSession = createRoomSession(documentId, generationRef.current, restoredBytes);
+      const nextSession = createRoomSession(
+        documentId,
+        generationRef.current,
+        restoredBytes,
+        typeof raw.epoch === 'number' ? raw.epoch : null,
+      );
       setSession(nextSession);
     };
 
@@ -461,6 +525,21 @@ export function useYjsRoom(options: UseYjsRoomOptions): UseYjsRoomResult {
 
       const event = decodeRoomEventPayload(payload);
       if (!event) return;
+      if (event.type === 'room_state') {
+        rememberEpoch(event.epoch);
+        return;
+      }
+      if (event.type === 'document_deleted') {
+        // Permanently deleted for everyone, so the copy on this device goes too
+        void persistence.clearData().catch(() => {});
+      }
+      if (
+        event.type === 'role_changed' &&
+        event.userId === userRef.current.id &&
+        (!event.role || !canEdit(event.role))
+      ) {
+        setUnconfirmed(0); // read-only clients never get confirmations
+      }
       setLastEvent(event);
       onRoomEventRef.current?.(event);
     };
@@ -476,7 +555,7 @@ export function useYjsRoom(options: UseYjsRoomOptions): UseYjsRoomResult {
       clearReconnectTimer();
       setStatus((prev) => (prev === 'reconnecting' ? 'reconnecting' : 'connecting'));
 
-      const url = buildWsUrl(documentId, token, shareToken);
+      const url = buildWsUrl(documentId, epoch, token, shareToken);
       let socket: WebSocket;
       try {
         socket = new WebSocket(url);
@@ -494,6 +573,7 @@ export function useYjsRoom(options: UseYjsRoomOptions): UseYjsRoomResult {
           return;
         }
         reconnectAttempt = 0;
+        setUnconfirmed(0);
         setStatus('connected');
 
         // Send SyncStep1 so server replies with SyncStep2 (and merges offline edits)
@@ -545,6 +625,7 @@ export function useYjsRoom(options: UseYjsRoomOptions): UseYjsRoomResult {
             // If we're read-only, only answer SyncStep1? Note: readSyncMessage writes
             // SyncStep2 in response to server SyncStep1; server enforces RBAC too.
             if (encoding.length(replyEncoder) > 0 && canEdit(roleRef.current)) {
+              setUnconfirmed(unconfirmed + 1);
               sendFrame(wrapWireFrame(MSG_SYNC, encoding.toUint8Array(replyEncoder)));
             }
 
@@ -560,6 +641,8 @@ export function useYjsRoom(options: UseYjsRoomOptions): UseYjsRoomResult {
           } catch {
             // Ignore malformed awareness frames
           }
+        } else if (frame.type === MSG_ACK) {
+          setUnconfirmed(unconfirmed - 1);
         } else if (frame.type === MSG_ROOM_EVENT) {
           handleRoomEventPayload(frame.payload);
         }
@@ -569,11 +652,11 @@ export function useYjsRoom(options: UseYjsRoomOptions): UseYjsRoomResult {
         // Close event will trigger reconnect
       };
 
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         if (ws === socket) {
           ws = null;
         }
-        if (disposed) return;
+        if (disposed || event.code === WS_CLOSE_DOCUMENT_DELETED) return;
         scheduleReconnect();
       };
     };
@@ -604,11 +687,21 @@ export function useYjsRoom(options: UseYjsRoomOptions): UseYjsRoomResult {
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
-    connect();
+    void Promise.race([
+      loadLocalCopy(),
+      new Promise((resolve) => window.setTimeout(resolve, LOCAL_COPY_TIMEOUT_MS)),
+    ])
+      .catch(() => {
+        // Keep working online without a local copy
+      })
+      .then(() => {
+        if (!disposed && !ws) connect();
+      });
 
     return () => {
       disposed = true;
       clearReconnectTimer();
+      if (savingTimer !== null) window.clearTimeout(savingTimer);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       ydoc.off('update', handleDocUpdate);
@@ -683,6 +776,7 @@ export function useYjsRoom(options: UseYjsRoomOptions): UseYjsRoomResult {
     awareness,
     status,
     synced,
+    saving,
     offlineReady,
     collaborators,
     lastEvent,

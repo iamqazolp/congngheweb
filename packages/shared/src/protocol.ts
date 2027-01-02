@@ -3,14 +3,23 @@ import { ChatMessageSchema, RoleSchema } from './types';
 
 /**
  * Custom binary framing over CollabRoom WebSocket:
- *   byte[0]    = message type (MSG_SYNC | MSG_AWARENESS | MSG_ROOM_EVENT)
+ *   byte[0]    = message type (MSG_SYNC | MSG_AWARENESS | MSG_ROOM_EVENT | MSG_ACK)
  *   byte[1..]  = payload bytes (Yjs sync frame, Yjs awareness frame, or UTF-8 JSON RoomEvent)
+ *                MSG_ACK has no payload: the room stored one sync update from this client.
  */
 export const MSG_SYNC = 0;
 export const MSG_AWARENESS = 1;
 export const MSG_ROOM_EVENT = 2;
+export const MSG_ACK = 3;
 
-export type WireMessageType = typeof MSG_SYNC | typeof MSG_AWARENESS | typeof MSG_ROOM_EVENT;
+/** WebSocket close code sent when the document was permanently deleted. */
+export const WS_CLOSE_DOCUMENT_DELETED = 4004;
+
+export type WireMessageType =
+  | typeof MSG_SYNC
+  | typeof MSG_AWARENESS
+  | typeof MSG_ROOM_EVENT
+  | typeof MSG_ACK;
 
 export const ChatMessageEventSchema = z.object({
   type: z.literal('chat_message'),
@@ -23,6 +32,21 @@ export const SnapshotRestoredEventSchema = z.object({
   label: z.string(),
   restoredBy: z.string(),
   restoredByName: z.string(),
+  timestamp: z.number(),
+  /** Number of restores this room has gone through, including this one. */
+  epoch: z.number().optional(),
+  /** True when the restore happened while this client was not connected. */
+  whileAway: z.boolean().optional(),
+});
+
+/** First frame after connecting: tells the client which restore epoch its local copy belongs to. */
+export const RoomStateEventSchema = z.object({
+  type: z.literal('room_state'),
+  epoch: z.number(),
+});
+
+export const DocumentDeletedEventSchema = z.object({
+  type: z.literal('document_deleted'),
   timestamp: z.number(),
 });
 
@@ -48,12 +72,21 @@ export const CommentUpdatedEventSchema = z.object({
   timestamp: z.number(),
 });
 
+/** A file was attached to or removed from the document. */
+export const FilesUpdatedEventSchema = z.object({
+  type: z.literal('files_updated'),
+  timestamp: z.number(),
+});
+
 export const RoomEventSchema = z.discriminatedUnion('type', [
   ChatMessageEventSchema,
   SnapshotRestoredEventSchema,
   RoleChangedEventSchema,
   DocumentRenamedEventSchema,
   CommentUpdatedEventSchema,
+  RoomStateEventSchema,
+  DocumentDeletedEventSchema,
+  FilesUpdatedEventSchema,
 ]);
 
 export type RoomEvent = z.infer<typeof RoomEventSchema>;

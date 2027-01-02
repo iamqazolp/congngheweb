@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 import {
+  DeleteAccountRequestSchema,
   ForgotPasswordRequestSchema,
   GuestLoginRequestSchema,
   LoginRequestSchema,
@@ -24,7 +25,7 @@ import {
   sha256Hex,
   verifyPassword,
 } from '../lib/crypto';
-import { getUserStats, logActivity, mapUserPublic, type UserRow } from '../lib/db';
+import { eraseUserAccount, getUserStats, logActivity, mapUserPublic, type UserRow } from '../lib/db';
 import {
   isGoogleOAuthConfigured,
   isMailConfigured,
@@ -924,6 +925,57 @@ authRoutes.patch('/profile', requireAuth, async (c) => {
 
   const stats = await getUserStats(c.env.DB, user.id);
   return c.json({ user: mapUserPublic(updated), stats });
+});
+
+authRoutes.delete('/me', requireAuth, async (c) => {
+  const user = c.get('user')!;
+  const parsed = await parseJsonBody(c, DeleteAccountRequestSchema);
+  if ('response' in parsed) return parsed.response;
+
+  if (parsed.data.username.toLowerCase() !== user.username.toLowerCase()) {
+    return c.json({ error: 'Username does not match your account', code: 'CONFIRMATION_MISMATCH' }, 400);
+  }
+  if (user.systemRole === 'admin') {
+    return c.json(
+      { error: 'Administrators cannot delete their own account', code: 'ADMIN_ACCOUNT' },
+      400,
+    );
+  }
+
+  if (user.authProvider === 'local' && !user.isGuest) {
+    const row = await c.env.DB.prepare('SELECT password_hash, password_salt FROM users WHERE id = ?')
+      .bind(user.id)
+      .first<{ password_hash: string; password_salt: string }>();
+    const ok =
+      row !== null &&
+      (await verifyPassword(parsed.data.password ?? '', row.password_hash, row.password_salt));
+    if (!ok) {
+      return c.json({ error: 'Password is incorrect', code: 'INVALID_CURRENT_PASSWORD' }, 400);
+    }
+  }
+
+  // Deleting a team takes it away from everyone in it, so that has to be a separate decision.
+  const sharedTeam = await c.env.DB.prepare(
+    `SELECT o.name FROM organizations o
+     WHERE o.owner_id = ?1
+       AND EXISTS (SELECT 1 FROM organization_members m WHERE m.org_id = o.id AND m.user_id != ?1)
+     LIMIT 1`,
+  )
+    .bind(user.id)
+    .first<{ name: string }>();
+  if (sharedTeam) {
+    return c.json(
+      {
+        error: `You own the team "${sharedTeam.name}", which still has other members. Remove them or delete the team first.`,
+        code: 'OWNS_SHARED_TEAM',
+      },
+      409,
+    );
+  }
+
+  await eraseUserAccount(c.env, user.id);
+  clearSessionCookie(c);
+  return c.json({ ok: true });
 });
 
 authRoutes.get('/sessions', requireAuth, async (c) => {

@@ -858,6 +858,121 @@ export async function restoreRoomState(
   }
 }
 
+/**
+ * Erase the live content of permanently deleted documents and disconnect anyone still editing.
+ * Call after the D1 rows are gone so nobody can reconnect in between.
+ */
+export async function destroyRooms(env: Env, documentIds: string[]): Promise<void> {
+  const results = await Promise.allSettled(
+    documentIds.map(async (documentId) => {
+      const res = await getRoomStub(env, documentId).fetch('https://collab-room/internal/destroy', {
+        method: 'POST',
+      });
+      // 410 means the room was already erased
+      if (!res.ok && res.status !== 410) throw new Error(`status ${res.status}`);
+    }),
+  );
+  results.forEach((result, i) => {
+    if (result.status === 'rejected') {
+      console.error('[room:destroy:error]', documentIds[i], result.reason);
+    }
+  });
+}
+
+export function getFileStub(env: Env, fileId: string): DurableObjectStub {
+  return env.FILE_STORE.get(env.FILE_STORE.idFromName(fileId));
+}
+
+export async function destroyFiles(env: Env, fileIds: string[]): Promise<void> {
+  const results = await Promise.allSettled(
+    fileIds.map((id) => getFileStub(env, id).fetch('https://file-store/', { method: 'DELETE' })),
+  );
+  results.forEach((result, i) => {
+    if (result.status === 'rejected') {
+      console.error('[file:destroy:error]', fileIds[i], result.reason);
+    }
+  });
+}
+
+/**
+ * Permanently delete documents with everything stored outside D1: live content and files.
+ * Pass every document of one owner with `{ ownerId }`, or a single one with `{ documentId }`.
+ * `deleteRows` must remove the D1 rows; ids are read first because the delete cascades.
+ */
+export async function deleteDocumentsWithContent(
+  env: Env,
+  target: { documentId: string } | { ownerId: string },
+  deleteRows: () => Promise<unknown>,
+): Promise<void> {
+  const [column, value] =
+    'documentId' in target ? ['id', target.documentId] : ['owner_id', target.ownerId];
+  const [docs, files] = await Promise.all([
+    env.DB.prepare(`SELECT id FROM documents WHERE ${column} = ?`).bind(value).all<{ id: string }>(),
+    env.DB.prepare(
+      `SELECT f.id FROM document_files f JOIN documents d ON d.id = f.document_id WHERE d.${column} = ?`,
+    )
+      .bind(value)
+      .all<{ id: string }>(),
+  ]);
+  await deleteRows();
+  await Promise.all([
+    destroyRooms(env, (docs.results ?? []).map((d) => d.id)),
+    destroyFiles(env, (files.results ?? []).map((f) => f.id)),
+  ]);
+}
+
+/**
+ * Delete an account at its owner's request.
+ *
+ * Everything that belongs only to this person is erased. What they wrote in other people's
+ * documents (chat, comments, saved versions) is shared content, so the users row stays as an
+ * anonymous "Deleted user" and those conversations keep their order and meaning.
+ */
+export async function eraseUserAccount(env: Env, userId: string): Promise<void> {
+  const db = env.DB;
+  const shared = await db
+    .prepare(
+      `SELECT id FROM documents
+       WHERE owner_id != ?1 AND deleted_at IS NULL
+         AND (id IN (SELECT document_id FROM document_permissions WHERE user_id = ?1)
+           OR org_id IN (SELECT org_id FROM organization_members WHERE user_id = ?1))`,
+    )
+    .bind(userId)
+    .all<{ id: string }>();
+
+  const now = Date.now();
+  const byUser = (sql: string) => db.prepare(sql).bind(userId);
+  const deleteRows = () => db.batch([
+    byUser('DELETE FROM sessions WHERE user_id = ?'),
+    byUser('DELETE FROM documents WHERE owner_id = ?'),
+    byUser('DELETE FROM folders WHERE owner_id = ?'),
+    byUser('DELETE FROM custom_templates WHERE owner_id = ?'),
+    byUser('DELETE FROM organizations WHERE owner_id = ?'),
+    byUser('DELETE FROM organization_members WHERE user_id = ?'),
+    byUser('DELETE FROM document_permissions WHERE user_id = ?'),
+    byUser('DELETE FROM notifications WHERE user_id = ?'),
+    byUser('DELETE FROM activity_logs WHERE user_id = ?'),
+    byUser('DELETE FROM email_verification_tokens WHERE user_id = ?'),
+    byUser('DELETE FROM password_reset_tokens WHERE user_id = ?'),
+    db
+      .prepare(
+        `UPDATE users
+         SET email = ?, username = ?, display_name = 'Deleted user', bio = '',
+             avatar_color = '#64748B', password_hash = '', password_salt = '', google_sub = NULL,
+             email_verified = 0, is_guest = 1, is_suspended = 1, updated_at = ?
+         WHERE id = ?`,
+      )
+      .bind(`deleted-${userId}@deleted.invalid`, `deleted-${userId}`, now, userId),
+  ]);
+
+  await deleteDocumentsWithContent(env, { ownerId: userId }, deleteRows);
+  await Promise.all(
+    (shared.results ?? []).map((d) =>
+      broadcastRoomEvent(env, d.id, { type: 'role_changed', userId, role: null, timestamp: now }),
+    ),
+  );
+}
+
 export async function broadcastRoomEvent(
   env: Env,
   documentId: string,

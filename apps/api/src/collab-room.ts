@@ -7,10 +7,12 @@ import * as Y from 'yjs';
 import {
   canEdit,
   encodeRoomEventFrame,
+  MSG_ACK,
   MSG_AWARENESS,
   MSG_ROOM_EVENT,
   MSG_SYNC,
   unwrapWireFrame,
+  WS_CLOSE_DOCUMENT_DELETED,
   wrapWireFrame,
   type Role,
   type RoomEvent,
@@ -20,6 +22,7 @@ import { base64ToBytes, bytesToBase64, toUint8Array } from './lib/crypto';
 
 const COMPACTION_THRESHOLD = 50;
 const MAX_TRACKED_AWARENESS_IDS = 16;
+const TOUCH_INTERVAL_MS = 30_000;
 
 interface SocketAttachment {
   userId: string;
@@ -27,6 +30,9 @@ interface SocketAttachment {
   userColor: string;
   role: Role;
   awarenessClientIds: number[];
+  documentId: string;
+  /** Restore epoch of the client's local copy; frames from an older epoch are dropped. */
+  epoch: number;
 }
 
 function normalizeRole(raw: string | null): Role {
@@ -48,6 +54,8 @@ function getAttachment(ws: WebSocket): SocketAttachment {
         awarenessClientIds: Array.isArray(raw.awarenessClientIds)
           ? raw.awarenessClientIds.filter((n): n is number => typeof n === 'number')
           : [],
+        documentId: typeof raw.documentId === 'string' ? raw.documentId : '',
+        epoch: typeof raw.epoch === 'number' ? raw.epoch : 0,
       };
     }
   } catch {
@@ -59,6 +67,8 @@ function getAttachment(ws: WebSocket): SocketAttachment {
     userColor: '#1D4ED8',
     role: 'viewer',
     awarenessClientIds: [],
+    documentId: '',
+    epoch: 0,
   };
 }
 
@@ -69,6 +79,10 @@ function getAttachment(ws: WebSocket): SocketAttachment {
 export class CollabRoom extends DurableObject<Env> {
   private ydoc: Y.Doc | null = null;
   private awareness: awarenessProtocol.Awareness | null = null;
+  private epoch: number | null = null;
+  private destroyed = false;
+  private lastTouchAt = 0;
+  private touchPending = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -79,8 +93,56 @@ export class CollabRoom extends DurableObject<Env> {
           data BLOB NOT NULL,
           created_at INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS room_meta (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
       `);
     });
+  }
+
+  private getMeta(key: string): string | null {
+    const rows = this.ctx.storage.sql
+      .exec<{ value: string }>('SELECT value FROM room_meta WHERE key = ?', key)
+      .toArray();
+    return rows[0]?.value ?? null;
+  }
+
+  private setMeta(key: string, value: string): void {
+    this.ctx.storage.sql.exec(
+      'INSERT INTO room_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      key,
+      value,
+    );
+  }
+
+  /** How many times this room was restored. A local copy from another epoch must not be merged. */
+  private getEpoch(): number {
+    if (this.epoch === null) {
+      this.epoch = Number(this.getMeta('epoch') ?? 0);
+    }
+    return this.epoch;
+  }
+
+  /**
+   * Content lives in this room, so D1 does not know a document was edited.
+   * Record it there at most once per TOUCH_INTERVAL_MS, plus once when an editor leaves.
+   */
+  private touchDocument(documentId: string, force = false): void {
+    if (!documentId) return;
+    const now = Date.now();
+    if (!force && now - this.lastTouchAt < TOUCH_INTERVAL_MS) {
+      this.touchPending = true;
+      return;
+    }
+    this.lastTouchAt = now;
+    this.touchPending = false;
+    this.ctx.waitUntil(
+      this.env.DB.prepare('UPDATE documents SET updated_at = ? WHERE id = ? AND updated_at < ?')
+        .bind(now, documentId, now)
+        .run()
+        .catch((err: unknown) => console.error('[collab-room:touch:error]', err)),
+    );
   }
 
   private getDoc(): Y.Doc {
@@ -185,15 +247,46 @@ export class CollabRoom extends DurableObject<Env> {
     }
   }
 
+  /** The client's copy predates a restore: replace it instead of merging it back in. */
+  private sendStaleCopyReset(ws: WebSocket): void {
+    let info: Record<string, unknown> = {};
+    try {
+      info = JSON.parse(this.getMeta('last_restore') ?? '{}') as Record<string, unknown>;
+    } catch {
+      // Fall back to the generic labels below
+    }
+    try {
+      ws.send(
+        this.encodeRoomEventRaw({
+          snapshotId: '',
+          label: 'Snapshot',
+          restoredBy: 'system',
+          restoredByName: 'Collaborator',
+          timestamp: Date.now(),
+          ...info,
+          type: 'snapshot_restored',
+          epoch: this.getEpoch(),
+          whileAway: true,
+          stateBase64: bytesToBase64(Y.encodeStateAsUpdate(this.getDoc())),
+        }),
+      );
+    } catch {
+      // Ignore closed socket
+    }
+  }
+
   private cleanupSocketAwareness(ws: WebSocket): void {
     const att = getAttachment(ws);
     if (att.awarenessClientIds.length === 0) return;
 
     const awareness = this.getAwareness();
-    awarenessProtocol.removeAwarenessStates(awareness, att.awarenessClientIds, 'ws-close');
-
-    const awPayload = awarenessProtocol.encodeAwarenessUpdate(awareness, att.awarenessClientIds);
-    this.broadcast(wrapWireFrame(MSG_AWARENESS, awPayload), ws);
+    // After a restore or hibernation the room may no longer know these ids, and encoding an unknown id throws
+    const knownIds = att.awarenessClientIds.filter((id) => awareness.meta.has(id));
+    if (knownIds.length > 0) {
+      awarenessProtocol.removeAwarenessStates(awareness, knownIds, 'ws-close');
+      const awPayload = awarenessProtocol.encodeAwarenessUpdate(awareness, knownIds);
+      this.broadcast(wrapWireFrame(MSG_AWARENESS, awPayload), ws);
+    }
 
     att.awarenessClientIds = [];
     try {
@@ -204,6 +297,9 @@ export class CollabRoom extends DurableObject<Env> {
   }
 
   async fetch(request: Request): Promise<Response> {
+    if (this.destroyed) {
+      return Response.json({ error: 'Document deleted' }, { status: 410 });
+    }
     const url = new URL(request.url);
 
     // WebSocket Upgrade
@@ -211,17 +307,28 @@ export class CollabRoom extends DurableObject<Env> {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
 
+      const currentEpoch = this.getEpoch();
+      const rawEpoch = url.searchParams.get('epoch');
+      const clientEpoch = rawEpoch ? Number(rawEpoch) : currentEpoch;
+
       const attachment: SocketAttachment = {
         userId: request.headers.get('X-User-Id') ?? 'anonymous',
         userName: request.headers.get('X-User-Name') ?? 'Guest',
         userColor: request.headers.get('X-User-Color') ?? '#1D4ED8',
         role: normalizeRole(request.headers.get('X-User-Role')),
         awarenessClientIds: [],
+        documentId: request.headers.get('X-Document-Id') ?? '',
+        epoch: clientEpoch,
       };
 
       this.ctx.acceptWebSocket(server);
       server.serializeAttachment(attachment);
-      this.sendInitialSync(server);
+      if (clientEpoch === currentEpoch) {
+        server.send(encodeRoomEventFrame({ type: 'room_state', epoch: currentEpoch }));
+        this.sendInitialSync(server);
+      } else {
+        this.sendStaleCopyReset(server);
+      }
 
       return new Response(null, { status: 101, webSocket: client });
     }
@@ -304,18 +411,38 @@ export class CollabRoom extends DurableObject<Env> {
       this.ydoc = freshDoc;
       this.awareness = new awarenessProtocol.Awareness(freshDoc);
 
+      const epoch = this.getEpoch() + 1;
+      this.epoch = epoch;
+      this.setMeta('epoch', String(epoch));
+      const restoreInfo = { snapshotId, label, restoredBy, restoredByName, timestamp: now };
+      this.setMeta('last_restore', JSON.stringify(restoreInfo));
+
       const frame = this.encodeRoomEventRaw({
+        ...restoreInfo,
         type: 'snapshot_restored',
-        snapshotId,
-        label,
-        restoredBy,
-        restoredByName,
-        timestamp: now,
+        epoch,
         stateBase64,
       });
       this.broadcast(frame);
 
       return Response.json({ ok: true, restoredAt: now });
+    }
+
+    // Internal: the document was permanently deleted, so drop its content and every connection
+    if (url.pathname === '/internal/destroy' && request.method === 'POST') {
+      this.destroyed = true;
+      this.broadcast(encodeRoomEventFrame({ type: 'document_deleted', timestamp: Date.now() }));
+      for (const ws of this.ctx.getWebSockets()) {
+        try {
+          ws.close(WS_CLOSE_DOCUMENT_DELETED, 'Document deleted');
+        } catch {
+          // Ignore already closed socket
+        }
+      }
+      this.ydoc = null;
+      this.awareness = null;
+      await this.ctx.storage.deleteAll();
+      return Response.json({ ok: true });
     }
 
     // Internal: broadcast a typed RoomEvent (and enforce live role changes)
@@ -378,6 +505,7 @@ export class CollabRoom extends DurableObject<Env> {
     if (!frame) return;
 
     const att = getAttachment(ws);
+    if (this.destroyed || att.epoch !== this.getEpoch()) return;
 
     if (frame.type === MSG_SYNC) {
       const doc = this.getDoc();
@@ -434,11 +562,22 @@ export class CollabRoom extends DurableObject<Env> {
 
         if (applied) {
           this.persistUpdate(update);
+          this.touchDocument(att.documentId);
 
           const broadcastEncoder = encoding.createEncoder();
           encoding.writeVarUint(broadcastEncoder, MSG_SYNC);
           syncProtocol.writeUpdate(broadcastEncoder, update);
           this.broadcast(encoding.toUint8Array(broadcastEncoder), ws);
+        }
+
+        // Confirm that the update is stored. The output gate holds this frame until the SQLite
+        // write is durable. An update still waiting for missing parts is not stored, so no ack.
+        if (applied || !doc.store.pendingStructs) {
+          try {
+            ws.send(wrapWireFrame(MSG_ACK, new Uint8Array(0)));
+          } catch {
+            // Ignore closed socket
+          }
         }
         return;
       }
@@ -498,6 +637,8 @@ export class CollabRoom extends DurableObject<Env> {
   }
 
   async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
+    if (this.destroyed) return;
+    if (this.touchPending) this.touchDocument(getAttachment(ws).documentId, true);
     this.cleanupSocketAwareness(ws);
     try {
       ws.close(code, reason);
@@ -507,6 +648,8 @@ export class CollabRoom extends DurableObject<Env> {
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {
+    if (this.destroyed) return;
+    if (this.touchPending) this.touchDocument(getAttachment(ws).documentId, true);
     this.cleanupSocketAwareness(ws);
     try {
       ws.close(1011, 'WebSocket error');
