@@ -357,6 +357,9 @@ export const UpdateFolderRequestSchema = z.object({
 });
 export type UpdateFolderRequest = z.infer<typeof UpdateFolderRequestSchema>;
 
+/** Base64 length of an imported document state. Room storage rows are limited to 2 MB. */
+export const MAX_INITIAL_STATE_CHARS = 2_400_000;
+
 export const CreateDocumentRequestSchema = z.object({
   title: z.string().trim().min(1, 'Title is required').max(120),
   type: DocumentTypeSchema,
@@ -365,6 +368,8 @@ export const CreateDocumentRequestSchema = z.object({
   template: z.string().optional(),
   customTemplateId: z.string().optional(),
   initialMarkdown: z.string().max(500_000).optional(),
+  /** Yjs state of a text document converted in the browser, base64 encoded. */
+  initialState: z.string().max(MAX_INITIAL_STATE_CHARS).optional(),
 });
 export type CreateDocumentRequest = z.infer<typeof CreateDocumentRequestSchema>;
 

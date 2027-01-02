@@ -16,7 +16,7 @@ import {
   type UserSummary,
 } from '@collabstudio/shared';
 import type { AppContextEnv } from '../env';
-import { generateId } from '../lib/crypto';
+import { base64ToBytes, generateId } from '../lib/crypto';
 import {
   broadcastRoomEvent,
   deleteDocumentsWithContent,
@@ -166,7 +166,16 @@ documentRoutes.post('/', requireAuth, async (c) => {
   const parsed = await parseJsonBody(c, CreateDocumentRequestSchema);
   if ('response' in parsed) return parsed.response;
 
-  const { title, type, folderId, orgId, template, initialMarkdown, customTemplateId } = parsed.data;
+  const {
+    title,
+    type,
+    folderId,
+    orgId,
+    template,
+    initialMarkdown,
+    initialState,
+    customTemplateId,
+  } = parsed.data;
   const resolvedOrgId = orgId ?? null;
 
   if (resolvedOrgId) {
@@ -207,7 +216,10 @@ documentRoutes.post('/', requireAuth, async (c) => {
   // Seed initial CRDT document content inside CollabRoom Durable Object.
   try {
     let seededFromCustom = false;
-    if (customTemplateId) {
+    if (type === 'doc' && initialState) {
+      await seedRoomState(c.env, docId, base64ToBytes(initialState));
+      seededFromCustom = true;
+    } else if (customTemplateId) {
       const tpl = await c.env.DB.prepare(
         'SELECT owner_id, org_id, type, yjs_state FROM custom_templates WHERE id = ? LIMIT 1',
       )
@@ -252,6 +264,13 @@ documentRoutes.post('/', requireAuth, async (c) => {
     }
   } catch (err) {
     console.error('[documents:seed:error]', err);
+    if (initialState) {
+      // An import without its content is worse than no import
+      await deleteDocumentsWithContent(c.env, { documentId: docId }, () =>
+        c.env.DB.prepare('DELETE FROM documents WHERE id = ?').bind(docId).run(),
+      );
+      return c.json({ error: 'The file content could not be imported' }, 400);
+    }
   }
 
   await logActivity(c.env.DB, {

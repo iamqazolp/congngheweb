@@ -1,14 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
-import StarterKit from '@tiptap/starter-kit';
 import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCursor from '@tiptap/extension-collaboration-cursor';
-import Highlight from '@tiptap/extension-highlight';
 import Placeholder from '@tiptap/extension-placeholder';
-import TaskItem from '@tiptap/extension-task-item';
-import TaskList from '@tiptap/extension-task-list';
-import TextAlign from '@tiptap/extension-text-align';
-import Underline from '@tiptap/extension-underline';
 import type * as Y from 'yjs';
 import {
   AlignCenter,
@@ -44,15 +38,8 @@ import { canEdit } from '@collabstudio/shared';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import type { BaseEditorProps } from '../types';
-import {
-  ImageExtension,
-  LinkExtension,
-  TableCellExtension,
-  TableExtension,
-  TableHeaderExtension,
-  TableRowExtension,
-  isInTable,
-} from './extensions';
+import { isInTable } from './extensions';
+import { contentExtensions } from './schema';
 import {
   buildStandaloneHtml,
   tipTapJsonToMarkdown,
@@ -231,31 +218,12 @@ function DocEditorInner({ ydoc, provider, role, documentTitle, onExportRef }: Do
     {
       editable,
       extensions: [
-        StarterKit.configure({
-          history: false,
-        }),
-        Underline,
-        Highlight.configure({
-          multicolor: false,
-        }),
-        TextAlign.configure({
-          types: ['heading', 'paragraph'],
-        }),
-        TaskList,
-        TaskItem.configure({
-          nested: true,
-        }),
+        ...contentExtensions,
         Placeholder.configure({
           placeholder: editable
             ? 'Start writing your document…'
             : 'This document is currently empty.',
         }),
-        LinkExtension,
-        ImageExtension,
-        TableExtension,
-        TableRowExtension,
-        TableHeaderExtension,
-        TableCellExtension,
         Collaboration.configure({
           document: ydoc,
         }),

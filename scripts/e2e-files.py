@@ -11,6 +11,7 @@ import re
 import sys
 import tempfile
 import urllib.parse
+import zipfile
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -43,6 +44,70 @@ def raw(method, path, token="", body=None, chunked=False):
 
 def token_of(email, password):
     return e2e.api_request("POST", "/api/auth/login", body={"emailOrUsername": email, "password": password})[1]["token"]
+
+
+def write_docx(path):
+    """Smallest Word file with a heading, bold text and a table."""
+    w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    def para(text, ppr="", rpr=""):
+        return f"<w:p>{ppr}<w:r>{rpr}<w:t>{text}</w:t></w:r></w:p>"
+    body = (
+        para("Kế hoạch nhóm", '<w:pPr><w:pStyle w:val="Heading1"/></w:pPr>')
+        + para("Chữ đậm", rpr="<w:rPr><w:b/></w:rPr>")
+        + f"<w:tbl><w:tr><w:tc>{para('Ô một')}</w:tc><w:tc>{para('Ô hai')}</w:tc></w:tr></w:tbl>"
+    )
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    pkg = "http://schemas.openxmlformats.org/package/2006"
+    types = "application/vnd.openxmlformats-officedocument.wordprocessingml"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("[Content_Types].xml", f'<Types xmlns="{pkg}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="{types}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="{types}.styles+xml"/></Types>')
+        z.writestr("_rels/.rels", f'<Relationships xmlns="{pkg}/relationships"><Relationship Id="r1" Type="{rel}/officeDocument" Target="word/document.xml"/></Relationships>')
+        z.writestr("word/_rels/document.xml.rels", f'<Relationships xmlns="{pkg}/relationships"><Relationship Id="r1" Type="{rel}/styles" Target="styles.xml"/></Relationships>')
+        z.writestr("word/styles.xml", f'<w:styles {w}><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/></w:style></w:styles>')
+        z.writestr("word/document.xml", f"<w:document {w}><w:body>{body}</w:body></w:document>")
+
+
+def check_import(browser, tmp, page):
+    """Import button on the dashboard."""
+    e2e.log_step("6. Import from the dashboard")
+    docx, pdf, md = tmp / "Kế hoạch.docx", tmp / "Đề bài.pdf", tmp / "Ghi chú.md"
+    write_docx(docx)
+    pdf.write_bytes(b"%PDF-1.4 test")
+    md.write_text("# Ghi chú\n\n- Việc một", encoding="utf-8")
+    chooser = page.get_by_label("Choose files to import")
+
+    page.goto(f"{e2e.BASE_URL}/", wait_until="networkidle")
+    chooser.set_input_files(str(docx))
+    expect(page).to_have_url(re.compile(r"/doc/"), timeout=15000)
+    e2e.wait_for_synced(page)
+    prose = page.locator(".doc-prose-surface")
+    expect(prose.locator("h1")).to_have_text("Kế hoạch nhóm")
+    expect(prose.locator("strong")).to_have_text("Chữ đậm")
+    expect(prose.locator("table td, table th")).to_have_text(["Ô một", "Ô hai"])
+    page.get_by_role("button", name="Files", exact=True).click()
+    expect(page.get_by_role("link", name=f"Download {docx.name}")).to_be_visible()
+    page.reload(wait_until="networkidle")
+    expect(prose.locator("h1")).to_have_text("Kế hoạch nhóm")
+    e2e.log_ok("Word file became editable text and the original is attached")
+
+    page.goto(f"{e2e.BASE_URL}/", wait_until="networkidle")
+    chooser.set_input_files(str(pdf))
+    expect(page.get_by_role("link", name=f"Download {pdf.name}")).to_be_visible(timeout=15000)
+    page.goto(f"{e2e.BASE_URL}/", wait_until="networkidle")
+    chooser.set_input_files([str(md), str(pdf)])
+    expect(page.get_by_text("Imported 2 of 2 files")).to_be_visible(timeout=15000)
+    expect(page.get_by_text("Ghi chú").first).to_be_visible()
+    e2e.log_ok("Other formats are attached, and several files import at once")
+
+    guest = browser.new_context().new_page()
+    guest.goto(f"{e2e.BASE_URL}/auth", wait_until="networkidle")
+    guest.get_by_role("button", name="Continue as guest").click()
+    expect(guest).to_have_url(re.compile(r"/$"), timeout=10000)
+    guest.get_by_label("Choose files to import").set_input_files(str(pdf))
+    expect(guest.get_by_text("Guests can import", exact=False)).to_be_visible()
+    guest.get_by_label("Choose files to import").set_input_files(str(docx))
+    expect(guest.locator(".doc-prose-surface h1")).to_have_text("Kế hoạch nhóm", timeout=15000)
+    e2e.log_ok("Guests can import text formats only")
 
 
 def main() -> int:
@@ -136,6 +201,7 @@ def main() -> int:
         assert status == 200, status
         assert raw("GET", f"{files_path}/{html_id}", alice_token)[0] == 404
         e2e.log_ok("Removed for everyone, also together with the document")
+        check_import(browser, tmp, bob)
         browser.close()
     print("\nAll file checks passed")
     return 0

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
@@ -138,7 +138,10 @@ function EditorRoom({
   const [titleDraft, setTitleDraft] = useState(doc.title);
   const [savingTitle, setSavingTitle] = useState(false);
 
-  const [activeDrawer, setActiveDrawer] = useState<ActiveDrawer>(null);
+  const location = useLocation();
+  const [activeDrawer, setActiveDrawer] = useState<ActiveDrawer>(() =>
+    (location.state as { openFiles?: boolean } | null)?.openFiles ? 'files' : null,
+  );
   const [shareOpen, setShareOpen] = useState(false);
 
   // Room Chat state

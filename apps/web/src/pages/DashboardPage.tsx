@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import {
   isOwner as checkIsOwner,
+  MAX_FILE_BYTES,
   type DocumentRecord,
   type DocumentScope,
   type DocumentType,
@@ -43,6 +44,7 @@ import {
   type Organization,
 } from '@collabstudio/shared';
 import { api } from '@/lib/api';
+import { importFile, type ImportResult } from '@/lib/import-file';
 import { useAuth } from '@/context/AuthContext';
 import { LanguageToggle, useI18n } from '@/context/I18nContext';
 import { NotificationBell } from '@/components/studio/NotificationBell';
@@ -65,7 +67,7 @@ import {
   OrganizationSettingsModal,
 } from '@/components/studio/OrganizationModal';
 import { DocTypeBadge, DocTypeIcon, ROLE_LABELS } from '@/components/studio/DocTypeBadge';
-import { cn, formatRelativeTime } from '@/lib/utils';
+import { cn, formatBytes, formatRelativeTime } from '@/lib/utils';
 
 const SCOPE_ITEMS: Array<{ id: DocumentScope; label: string; icon: typeof Clock }> = [
   { id: 'all', label: 'All Files', icon: Layers },
@@ -96,6 +98,7 @@ export function DashboardPage() {
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [activeOrgId, setActiveOrgId] = useState<string | null>(() => searchParams.get('org'));
   const [importingFile, setImportingFile] = useState(false);
+  const [importPercent, setImportPercent] = useState<number | null>(null);
 
   useEffect(() => {
     const paramOrg = searchParams.get('org');
@@ -248,30 +251,41 @@ export function DashboardPage() {
     navigate(`/doc/${encodeURIComponent(res.document.id)}`);
   };
 
-  const handleImportMarkdownFile = async (file: File) => {
+  const handleImportFiles = async (files: File[]) => {
+    if (files.length === 0) return;
     setImportingFile(true);
-    try {
-      const content = await file.text();
-      const baseTitle = file.name.replace(/\.(md|markdown|txt)$/i, '').trim() || 'Imported Document';
-      const res = await api.createDocument({
-        title: baseTitle.slice(0, 120),
-        type: 'doc',
-        folderId: selectedFolderId ?? null,
-        orgId: activeOrgId ?? null,
-        initialMarkdown: content,
-      });
-      toast({ tone: 'success', title: `Imported "${res.document.title}"` });
-      void loadFolders();
-      navigate(`/doc/${encodeURIComponent(res.document.id)}`);
-    } catch (err) {
-      toast({
-        tone: 'danger',
-        title: 'Import failed',
-        description: err instanceof Error ? err.message : undefined,
-      });
-    } finally {
-      setImportingFile(false);
+    const imported: ImportResult[] = [];
+    for (const file of files) {
+      try {
+        imported.push(
+          await importFile(file, {
+            folderId: selectedFolderId ?? null,
+            orgId: activeOrgId ?? null,
+            canStoreFiles: Boolean(user && !user.isGuest),
+            onProgress: setImportPercent,
+          }),
+        );
+      } catch (err) {
+        toast({
+          tone: 'danger',
+          title: `Could not import "${file.name}"`,
+          description: err instanceof Error ? err.message : undefined,
+        });
+      }
+      setImportPercent(null);
     }
+    setImportingFile(false);
+    if (imported.length === 0) return;
+
+    void loadFolders();
+    if (files.length === 1) {
+      const { document, attachedOnly } = imported[0];
+      toast({ tone: 'success', title: `Imported "${document.title}"` });
+      navigate(`/doc/${encodeURIComponent(document.id)}`, { state: { openFiles: attachedOnly } });
+      return;
+    }
+    toast({ tone: 'success', title: `Imported ${imported.length} of ${files.length} files` });
+    void loadDocuments();
   };
 
   const handleSaveFolder = async (data: { name: string; color: string }) => {
@@ -914,12 +928,13 @@ export function DashboardPage() {
             <input
               ref={importInputRef}
               type="file"
-              accept=".md,.markdown,.txt,text/markdown,text/plain"
+              multiple
+              aria-label="Choose files to import"
               className="hidden"
               onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void handleImportMarkdownFile(f);
+                const files = Array.from(e.target.files ?? []);
                 e.target.value = '';
+                void handleImportFiles(files);
               }}
             />
             <Button
@@ -928,9 +943,11 @@ export function DashboardPage() {
               loading={importingFile}
               leftIcon={<Upload className="h-3.5 w-3.5" />}
               onClick={() => importInputRef.current?.click()}
-              title={t('action.import')}
+              title={`${t('action.import')} (${formatBytes(MAX_FILE_BYTES)} max)`}
             >
-              <span className="hidden sm:inline">{t('action.import')}</span>
+              <span className="hidden sm:inline">
+                {importPercent === null ? t('action.import') : `${importPercent}%`}
+              </span>
             </Button>
 
             <button
