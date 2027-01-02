@@ -12,6 +12,8 @@ import {
   MSG_SYNC,
   canEdit,
   decodeRoomEventPayload,
+  FrameJoiner,
+  splitFrame,
   unwrapWireFrame,
   WS_CLOSE_DOCUMENT_DELETED,
   wrapWireFrame,
@@ -389,7 +391,7 @@ export function useYjsRoom(options: UseYjsRoomOptions): UseYjsRoomResult {
     const sendFrame = (frame: Uint8Array) => {
       if (ws && ws.readyState === WebSocket.OPEN) {
         try {
-          ws.send(frame);
+          for (const message of splitFrame(frame)) ws.send(message);
         } catch {
           // Ignore send failures on closing socket
         }
@@ -565,6 +567,7 @@ export function useYjsRoom(options: UseYjsRoomOptions): UseYjsRoomResult {
       }
 
       socket.binaryType = 'arraybuffer';
+      const joiner = new FrameJoiner();
       ws = socket;
 
       socket.onopen = () => {
@@ -608,7 +611,8 @@ export function useYjsRoom(options: UseYjsRoomOptions): UseYjsRoomResult {
         if (disposed || ws !== socket) return;
         if (!(event.data instanceof ArrayBuffer)) return;
 
-        const frame = unwrapWireFrame(new Uint8Array(event.data));
+        const data = joiner.add(new Uint8Array(event.data));
+        const frame = data && unwrapWireFrame(data);
         if (!frame) return;
 
         if (frame.type === MSG_SYNC) {

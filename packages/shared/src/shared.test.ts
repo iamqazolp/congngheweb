@@ -11,8 +11,12 @@ import {
   isOwner,
   MSG_ROOM_EVENT,
   roleRank,
+  FrameJoiner,
   isAllowedFileName,
   matchesFileType,
+  MAX_MESSAGE_BYTES,
+  MSG_SYNC,
+  splitFrame,
   seedDocFromMarkdown,
   seedYDocFromTemplate,
   unwrapWireFrame,
@@ -88,6 +92,22 @@ describe('seedYDocFromTemplate', () => {
     expect(frag.toString()).toContain('Project Spec');
     expect(frag.toString()).toContain('Item A');
     expect(frag.toString()).toContain('const x = 1;');
+  });
+});
+
+describe('large frames', () => {
+  it('splits a frame into messages and joins them again', () => {
+    const frame = new Uint8Array(MAX_MESSAGE_BYTES * 2 + 5).map((_, i) => i % 251);
+    frame[0] = MSG_SYNC;
+    const messages = splitFrame(frame);
+    expect(messages).toHaveLength(3);
+    expect(messages.every((m) => m.byteLength <= MAX_MESSAGE_BYTES)).toBe(true);
+    const joiner = new FrameJoiner();
+    expect(messages.slice(0, 2).map((m) => joiner.add(m))).toEqual([null, null]);
+    expect(Buffer.from(joiner.add(messages[2])!).equals(Buffer.from(frame))).toBe(true);
+    const small = new Uint8Array([MSG_SYNC, 1]);
+    expect(splitFrame(small)).toEqual([small]);
+    expect(joiner.add(small)).toBe(small);
   });
 });
 

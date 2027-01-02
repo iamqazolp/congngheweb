@@ -179,18 +179,11 @@ export function PptxEditor({
       }, LOCAL_ORIGIN);
     };
 
-    let seedTimer: number | null = null;
-    if (editable && slidesArr.length === 0) {
-      if (provider.synced) {
-        maybeSeed();
-      } else {
-        // Brief grace window so remote WebSocket state arrives before seeding
-        seedTimer = window.setTimeout(maybeSeed, 320);
-      }
-    }
+    // Only an empty deck that the server confirmed may get a first slide. While the content is
+    // still on its way, a slide added here would be merged into it. Runs again once synced.
+    if (provider.synced) maybeSeed();
 
     return () => {
-      if (seedTimer !== null) window.clearTimeout(seedTimer);
       slidesArr.unobserve(syncFromDoc);
       metaMap.unobserve(syncFromDoc);
       um.off('stack-item-added', updateUndoRedo);

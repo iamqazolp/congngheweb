@@ -129,7 +129,8 @@ bun run build
 # End-to-end multi-user Playwright suite (requires dev servers running on 8787 & 5173)
 python3 scripts/e2e-verify.py
 python3 scripts/e2e-recovery.py   # offline, restore and deletion cases
-python3 scripts/e2e-files.py      # attached files
+python3 scripts/e2e-files.py      # attached files, import, copies
+python3 scripts/e2e-large.py      # content above 1 MiB, slow connections
 
 # Impeccable UI audit (source regex check + live browser check)
 impeccable detect apps/web/src

@@ -16,6 +16,8 @@ import {
   wrapWireFrame,
   type Role,
   type RoomEvent,
+  FrameJoiner,
+  splitFrame,
 } from '@collabstudio/shared';
 import type { Env } from './env';
 import { base64ToBytes, bytesToBase64, toUint8Array } from './lib/crypto';
@@ -80,6 +82,7 @@ export class CollabRoom extends DurableObject<Env> {
   private ydoc: Y.Doc | null = null;
   private awareness: awarenessProtocol.Awareness | null = null;
   private epoch: number | null = null;
+  private joiners = new WeakMap<WebSocket, FrameJoiner>();
   private destroyed = false;
   private lastTouchAt = 0;
   private touchPending = false;
@@ -194,21 +197,33 @@ export class CollabRoom extends DurableObject<Env> {
   private compactStorage(now = Date.now()): void {
     const doc = this.getDoc();
     const merged = Y.encodeStateAsUpdate(doc);
-    this.ctx.storage.sql.exec('DELETE FROM yjs_updates');
-    if (merged.byteLength > 0) {
-      this.ctx.storage.sql.exec(
-        'INSERT INTO yjs_updates (data, created_at) VALUES (?, ?)',
-        merged,
-        now,
-      );
+    try {
+      // All or nothing: a state above the 2 MB row limit must not cost us the stored updates
+      this.ctx.storage.transactionSync(() => {
+        this.ctx.storage.sql.exec('DELETE FROM yjs_updates');
+        if (merged.byteLength > 0) {
+          this.ctx.storage.sql.exec(
+            'INSERT INTO yjs_updates (data, created_at) VALUES (?, ?)',
+            merged,
+            now,
+          );
+        }
+      });
+    } catch (err) {
+      console.error('[collab-room:compact:error]', merged.byteLength, err);
     }
+  }
+
+  /** Send a frame of any size. Throws when the socket is closed. */
+  private send(ws: WebSocket, frame: Uint8Array): void {
+    for (const message of splitFrame(frame)) ws.send(message);
   }
 
   private broadcast(data: Uint8Array, exclude?: WebSocket): void {
     for (const ws of this.ctx.getWebSockets()) {
       if (exclude && ws === exclude) continue;
       try {
-        ws.send(data);
+        this.send(ws, data);
       } catch {
         // Ignore sockets that are already closing/closed
       }
@@ -231,7 +246,7 @@ export class CollabRoom extends DurableObject<Env> {
     encoding.writeVarUint(syncEncoder, MSG_SYNC);
     syncProtocol.writeSyncStep1(syncEncoder, doc);
     try {
-      ws.send(encoding.toUint8Array(syncEncoder));
+      this.send(ws, encoding.toUint8Array(syncEncoder));
     } catch {
       return;
     }
@@ -240,7 +255,7 @@ export class CollabRoom extends DurableObject<Env> {
     if (clientIds.length > 0) {
       const awPayload = awarenessProtocol.encodeAwarenessUpdate(awareness, clientIds);
       try {
-        ws.send(wrapWireFrame(MSG_AWARENESS, awPayload));
+        this.send(ws, wrapWireFrame(MSG_AWARENESS, awPayload));
       } catch {
         // Ignore closed socket
       }
@@ -256,7 +271,8 @@ export class CollabRoom extends DurableObject<Env> {
       // Fall back to the generic labels below
     }
     try {
-      ws.send(
+      this.send(
+        ws,
         this.encodeRoomEventRaw({
           snapshotId: '',
           label: 'Snapshot',
@@ -455,7 +471,7 @@ export class CollabRoom extends DurableObject<Env> {
           const att = getAttachment(ws);
           if (att.userId !== event.userId) {
             try {
-              ws.send(frame);
+              this.send(ws, frame);
             } catch {
               // Ignore closed socket
             }
@@ -463,7 +479,7 @@ export class CollabRoom extends DurableObject<Env> {
           }
 
           try {
-            ws.send(frame);
+            this.send(ws, frame);
           } catch {
             // Ignore closed socket
           }
@@ -500,8 +516,13 @@ export class CollabRoom extends DurableObject<Env> {
       return;
     }
 
-    const bytes = new Uint8Array(message);
-    const frame = unwrapWireFrame(bytes);
+    let joiner = this.joiners.get(ws);
+    if (!joiner) {
+      joiner = new FrameJoiner();
+      this.joiners.set(ws, joiner);
+    }
+    const bytes = joiner.add(new Uint8Array(message));
+    const frame = bytes && unwrapWireFrame(bytes);
     if (!frame) return;
 
     const att = getAttachment(ws);
@@ -522,7 +543,7 @@ export class CollabRoom extends DurableObject<Env> {
         encoding.writeVarUint(replyEncoder, MSG_SYNC);
         syncProtocol.readSyncStep1(decoder, replyEncoder, doc);
         try {
-          ws.send(encoding.toUint8Array(replyEncoder));
+          this.send(ws, encoding.toUint8Array(replyEncoder));
         } catch {
           // Ignore closed socket
         }
@@ -574,7 +595,7 @@ export class CollabRoom extends DurableObject<Env> {
         // write is durable. An update still waiting for missing parts is not stored, so no ack.
         if (applied || !doc.store.pendingStructs) {
           try {
-            ws.send(wrapWireFrame(MSG_ACK, new Uint8Array(0)));
+            this.send(ws, wrapWireFrame(MSG_ACK, new Uint8Array(0)));
           } catch {
             // Ignore closed socket
           }
