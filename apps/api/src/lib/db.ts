@@ -883,6 +883,49 @@ export function getFileStub(env: Env, fileId: string): DurableObjectStub {
   return env.FILE_STORE.get(env.FILE_STORE.idFromName(fileId));
 }
 
+/** Copy every attached file to another document. Throws when a file could not be copied. */
+export async function copyDocumentFiles(
+  env: Env,
+  sourceId: string,
+  targetId: string,
+  userId: string,
+): Promise<void> {
+  const { results } = await env.DB.prepare(
+    'SELECT id, name, size, created_at FROM document_files WHERE document_id = ?',
+  )
+    .bind(sourceId)
+    .all<{ id: string; name: string; size: number; created_at: number }>();
+
+  const copies = (results ?? []).map((file) => ({ ...file, newId: generateId() }));
+  try {
+    for (const file of copies) {
+      const source = await getFileStub(env, file.id).fetch('https://file-store/');
+      if (!source.ok || !source.body) throw new Error(`File ${file.id} is missing`);
+      const stored = await getFileStub(env, file.newId).fetch('https://file-store/', {
+        method: 'PUT',
+        body: source.body,
+      });
+      const { size } = stored.ok ? ((await stored.json()) as { size: number }) : { size: -1 };
+      if (size !== file.size) throw new Error(`File ${file.id} was not copied completely`);
+    }
+    if (copies.length > 0) {
+      await env.DB.batch(
+        copies.map((file) =>
+          env.DB.prepare(
+            'INSERT INTO document_files (id, document_id, uploaded_by, name, size, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+          ).bind(file.newId, targetId, userId, file.name, file.size, file.created_at),
+        ),
+      );
+    }
+  } catch (err) {
+    await destroyFiles(
+      env,
+      copies.map((file) => file.newId),
+    );
+    throw err;
+  }
+}
+
 export async function destroyFiles(env: Env, fileIds: string[]): Promise<void> {
   const results = await Promise.allSettled(
     fileIds.map((id) => getFileStub(env, id).fetch('https://file-store/', { method: 'DELETE' })),

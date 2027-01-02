@@ -3,6 +3,7 @@
 Browser checks for files attached to a document. Needs the same local servers as e2e-verify.py.
 """
 
+import base64
 import hashlib
 import http.client
 import importlib.util
@@ -67,6 +68,111 @@ def write_docx(path):
         z.writestr("word/document.xml", f"<w:document {w}><w:body>{body}</w:body></w:document>")
 
 
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+)
+
+
+def write_pptx(path):
+    """Two slides with a title, a list, a picture, a table and speaker notes."""
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    pkg = "http://schemas.openxmlformats.org/package/2006"
+    ns = f'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="{rel}" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+
+    def rels(*items):
+        body = "".join(f'<Relationship Id="r{i}" Type="{rel}/{t}" Target="{target}"/>' for i, (t, target) in enumerate(items, 1))
+        return f'<Relationships xmlns="{pkg}/relationships">{body}</Relationships>'
+
+    def xfrm(x, y, w, h, tag="a"):
+        return f'<{tag}:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></{tag}:xfrm>'
+
+    def shape(name, text_body, pos, ph=""):
+        return f'<p:sp><p:nvSpPr><p:cNvPr id="2" name="{name}"/><p:cNvSpPr/><p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:spPr>{pos}</p:spPr><p:txBody><a:bodyPr/>{text_body}</p:txBody></p:sp>'
+
+    def slide(*shapes):
+        return f'<p:sld {ns}><p:cSld><p:spTree><p:nvGrpSpPr/><p:grpSpPr/>{"".join(shapes)}</p:spTree></p:cSld></p:sld>'
+
+    title = shape("T", '<a:p><a:r><a:rPr sz="3200" b="1"/><a:t>Kế hoạch quý</a:t></a:r></a:p>', xfrm(600000, 400000, 9000000, 800000), '<p:ph type="title"/>')
+    items = "".join(f'<a:p><a:pPr><a:buChar char="•"/></a:pPr><a:r><a:rPr sz="2000"/><a:t>{t}</a:t></a:r></a:p>' for t in ("Ý một", "Ý hai"))
+    picture = f'<p:pic><p:nvPicPr><p:cNvPr id="4" name="P" descr="Hình thử"/></p:nvPicPr><p:blipFill><a:blip r:embed="r1"/></p:blipFill><p:spPr>{xfrm(7000000, 2000000, 2000000, 2000000)}</p:spPr></p:pic>'
+    cells = "".join(f'<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>{t}</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>' for t in ("Ô một", "Ô hai"))
+    table = f'<p:graphicFrame><p:nvGraphicFramePr/>{xfrm(600000, 600000, 6000000, 500000, "p")}<a:graphic><a:graphicData uri="t"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w="3000000"/><a:gridCol w="3000000"/></a:tblGrid><a:tr h="500000">{cells}</a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>'
+    notes = shape("N", "<a:p><a:r><a:t>Nhớ chào thầy</a:t></a:r></a:p>", "", '<p:ph type="body"/>')
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("[Content_Types].xml", f'<Types xmlns="{pkg}/content-types"/>')
+        z.writestr("_rels/.rels", rels(("officeDocument", "ppt/presentation.xml")))
+        z.writestr("ppt/presentation.xml", f'<p:presentation {ns}><p:sldIdLst><p:sldId id="256" r:id="r1"/><p:sldId id="257" r:id="r2"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>')
+        z.writestr("ppt/_rels/presentation.xml.rels", rels(("slide", "slides/slide1.xml"), ("slide", "slides/slide2.xml")))
+        z.writestr("ppt/slides/slide1.xml", slide(title, shape("L", items, xfrm(600000, 1600000, 5000000, 2000000)), picture))
+        z.writestr("ppt/slides/_rels/slide1.xml.rels", rels(("image", "../media/image1.png"), ("notesSlide", "../notesSlides/notesSlide1.xml")))
+        z.writestr("ppt/slides/slide2.xml", slide(table))
+        z.writestr("ppt/notesSlides/notesSlide1.xml", f'<p:notes {ns}><p:cSld><p:spTree>{notes}</p:spTree></p:cSld></p:notes>')
+        z.writestr("ppt/media/image1.png", PNG)
+
+
+def import_one(page, path, doc_type, token):
+    """Import a file, check the type of the new document and return its id."""
+    page.goto(f"{e2e.BASE_URL}/", wait_until="networkidle")
+    page.get_by_label("Choose files to import").set_input_files(str(path))
+    expect(page).to_have_url(re.compile(r"/doc/"), timeout=20000)
+    doc_id = page.url.split("/doc/")[1].split("?")[0]
+    created = e2e.api_request("GET", f"/api/documents/{doc_id}", token)[1]["document"]
+    assert created["type"] == doc_type, (path.name, created["type"])
+    return doc_id
+
+
+def check_types(tmp, page, token):
+    e2e.log_step("7. Files open as the matching document type")
+    deck, old, image = tmp / "Kế hoạch.pptx", tmp / "Bản cũ.ppt", tmp / "Ảnh.png"
+    write_pptx(deck)
+    old.write_bytes(b"\xd0\xcf\x11\xe0" + bytes(64))
+    image.write_bytes(PNG)
+
+    import_one(page, deck, "pptx", token)
+    stage = page.get_by_label("Slide editing canvas")
+    expect(stage.get_by_text("Kế hoạch quý")).to_be_visible(timeout=15000)
+    expect(stage.locator("li")).to_have_text(["Ý một", "Ý hai"])
+    expect(stage.get_by_alt_text("Hình thử")).to_be_visible()
+    page.get_by_role("button", name=re.compile("^Select slide 2")).click()
+    expect(stage.get_by_text("Ô hai")).to_be_visible()
+    page.reload(wait_until="networkidle")
+    expect(stage.get_by_text("Kế hoạch quý")).to_be_visible(timeout=15000)
+    page.get_by_role("button", name="Files", exact=True).click()
+    expect(page.get_by_role("link", name=f"Download {deck.name}")).to_be_visible()
+    e2e.log_ok("PowerPoint became editable slides with list, picture and table")
+
+    import_one(page, old, "pptx", token)
+    expect(page.get_by_role("link", name=f"Download {old.name}")).to_be_visible(timeout=15000)
+    import_one(page, image, "whiteboard", token)
+    expect(page.locator("svg image")).to_have_count(1, timeout=15000)
+    e2e.log_ok("Old PowerPoint opens as a presentation, a picture on a whiteboard")
+
+
+def check_copy(page, other, token, other_token):
+    e2e.log_step("8. Make a copy")
+    _, created = e2e.api_request("POST", "/api/documents", token, {"title": "Gốc", "type": "doc", "initialMarkdown": "# Nội dung gốc"})
+    source = created["document"]["id"]
+    status, _, _ = raw("POST", f"/api/documents/{source}/files?name=a.txt", token, b"hello")
+    assert status == 201, status
+    assert e2e.api_request("POST", f"/api/documents/{source}/duplicate", other_token)[0] == 404
+    page.goto(f"{e2e.BASE_URL}/doc/{source}", wait_until="networkidle")
+    e2e.invite_collaborator(page, e2e.ALICE_USER, "viewer")
+    other.goto(f"{e2e.BASE_URL}/doc/{source}", wait_until="networkidle")
+    other.get_by_role("button", name="Make a copy").click()
+    expect(other).not_to_have_url(re.compile(source), timeout=15000)
+    expect(other.locator(".doc-prose-surface h1")).to_have_text("Nội dung gốc", timeout=15000)
+    copy = other.url.split("/doc/")[1]
+    detail = e2e.api_request("GET", f"/api/documents/{copy}", other_token)[1]
+    assert (detail["role"], detail["document"]["title"]) == ("owner", "Gốc (Copy)"), detail
+    assert e2e.api_request("GET", f"/api/documents/{copy}", token)[0] == 404, "copy is visible to others"
+    e2e.api_request("DELETE", f"/api/documents/{source}?permanent=true", token)
+    files = e2e.api_request("GET", f"/api/documents/{copy}/files", other_token)[1]["files"]
+    assert [f["name"] for f in files] == ["a.txt"], files
+    status, _, body = raw("GET", f"/api/documents/{copy}/files/{files[0]['id']}", other_token)
+    assert (status, body) == (200, b"hello"), (status, body)
+    e2e.log_ok("A viewer gets an own private copy with files, independent of the original")
+
+
 def check_import(browser, tmp, page):
     """Import button on the dashboard."""
     e2e.log_step("6. Import from the dashboard")
@@ -97,24 +203,29 @@ def check_import(browser, tmp, page):
     chooser.set_input_files([str(md), str(pdf)])
     expect(page.get_by_text("Imported 2 of 2 files")).to_be_visible(timeout=15000)
     expect(page.get_by_text("Ghi chú").first).to_be_visible()
-    e2e.log_ok("Other formats are attached, and several files import at once")
+    archive = tmp / "Bài.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("a.txt", "hi")
+    chooser.set_input_files(str(archive))
+    expect(page.get_by_text("This file type is not supported", exact=False).first).to_be_visible()
+    e2e.log_ok("Other formats are attached, several files import at once, archives are refused")
 
     guest = browser.new_context().new_page()
     guest.goto(f"{e2e.BASE_URL}/auth", wait_until="networkidle")
     guest.get_by_role("button", name="Continue as guest").click()
     expect(guest).to_have_url(re.compile(r"/$"), timeout=10000)
     guest.get_by_label("Choose files to import").set_input_files(str(pdf))
-    expect(guest.get_by_text("Guests can import", exact=False)).to_be_visible()
+    expect(guest.get_by_text("Guests cannot store files", exact=False)).to_be_visible()
     guest.get_by_label("Choose files to import").set_input_files(str(docx))
     expect(guest.locator(".doc-prose-surface h1")).to_have_text("Kế hoạch nhóm", timeout=15000)
-    e2e.log_ok("Guests can import text formats only")
+    e2e.log_ok("Guests can import formats that become editable")
 
 
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="collabstudio-files-"))
     big = tmp / BIG_NAME
-    big.write_bytes(os.urandom(25 * MB))  # exactly the limit
-    too_big = tmp / "too-big.zip"
+    big.write_bytes(b"%PDF-" + os.urandom(25 * MB - 5))  # exactly the limit
+    too_big = tmp / "too-big.pdf"
     too_big.write_bytes(bytes(25 * MB + 1))
     digest = hashlib.sha256(big.read_bytes()).hexdigest()
 
@@ -155,10 +266,10 @@ def main() -> int:
 
         e2e.log_step("2. Larger files are rejected")
         alice.get_by_label("Choose files to upload").set_input_files(str(too_big))
-        expect(alice.get_by_text("is too large", exact=False).first).to_be_visible()
-        status, _, _ = raw("POST", f"{files_path}?name=x.bin", alice_token, bytes(25 * MB + 1), chunked=True)
+        expect(alice.get_by_text("The file is too large", exact=False).first).to_be_visible()
+        status, _, _ = raw("POST", f"{files_path}?name=x.pdf", alice_token, b"%PDF-" + bytes(25 * MB), chunked=True)
         assert status == 413, status
-        status, _, _ = raw("POST", f"{files_path}?name=x.bin", alice_token, b"")
+        status, _, _ = raw("POST", f"{files_path}?name=x.pdf", alice_token, b"")
         assert status == 400, status
         e2e.log_ok("Rejected in the browser and by the server, also without Content-Length")
 
@@ -180,17 +291,34 @@ def main() -> int:
         assert raw("GET", f"{files_path}/{file_id}?shareToken={share}")[0] == 404, "locked link served a file"
         e2e.log_ok("Viewers, guests, strangers and locked links are all refused")
 
-        e2e.log_step("4. Uploaded pages cannot run on this site")
-        name = urllib.parse.quote('../a"b\r\n.html')
+        e2e.log_step("4. Only listed file types, always served as a download")
+        write_docx(tmp / "ok.docx")
+        docx = (tmp / "ok.docx").read_bytes()
+        with zipfile.ZipFile(tmp / "plain.zip", "w") as z:
+            z.writestr("a.txt", "hi")
+        archive = (tmp / "plain.zip").read_bytes()
+        cases = {
+            "a.zip": archive, "a.exe": b"MZ\0", "a.html": b"<p>", "a.svg": b"<svg/>", "a": b"hi", "a.pdf.exe": b"%PDF-",
+            "renamed.docx": archive, "renamed.pdf": archive, "renamed.txt": archive, "renamed.png": b"MZ\0",
+        }
+        for bad, content in cases.items():
+            status, _, body = raw("POST", f"{files_path}?name={bad}", alice_token, content)
+            assert status == 415, (bad, status, body)
+        for good, content in {"a.docx": docx, "A.PNG": b"\x89PNG\r\n", "u.csv": "a,b".encode("utf-16")}.items():
+            status, _, body = raw("POST", f"{files_path}?name={good}", alice_token, content)
+            assert status == 201, (good, status, body)
+        alice.get_by_label("Choose files to upload").set_input_files(str(tmp / "plain.zip"))
+        expect(alice.get_by_text("This file type is not supported", exact=False).first).to_be_visible()
+        name = urllib.parse.quote('../a"b\r\n.txt')
         status, _, body = raw("POST", f"{files_path}?name={name}", alice_token, b"<script>alert(1)</script>")
         assert status == 201, body
-        html_id = e2e.api_request("GET", files_path, alice_token)[1]["files"][0]["id"]
-        status, headers, _ = raw("GET", f"{files_path}/{html_id}", alice_token)
+        text_id = e2e.api_request("GET", files_path, alice_token)[1]["files"][0]["id"]
+        status, headers, _ = raw("GET", f"{files_path}/{text_id}", alice_token)
         headers = {k.lower(): v for k, v in headers.items()}
         assert headers["content-disposition"].startswith("attachment;"), headers
         assert headers["content-type"] == "application/octet-stream", headers
         assert headers["x-content-type-options"] == "nosniff", headers
-        e2e.log_ok("Served only as a download")
+        e2e.log_ok("Archives, programs, pages and renamed files are refused")
 
         e2e.log_step("5. Delete")
         alice.get_by_role("button", name=f"Delete {BIG_NAME}").click()
@@ -199,9 +327,11 @@ def main() -> int:
         assert raw("GET", f"{files_path}/{file_id}", alice_token)[0] == 404
         status, _ = e2e.api_request("DELETE", f"/api/documents/{doc_id}?permanent=true", alice_token)
         assert status == 200, status
-        assert raw("GET", f"{files_path}/{html_id}", alice_token)[0] == 404
+        assert raw("GET", f"{files_path}/{text_id}", alice_token)[0] == 404
         e2e.log_ok("Removed for everyone, also together with the document")
         check_import(browser, tmp, bob)
+        check_types(tmp, bob, bob_token)
+        check_copy(bob, alice, bob_token, alice_token)
         browser.close()
     print("\nAll file checks passed")
     return 0

@@ -1,6 +1,9 @@
 import { Hono, type Context } from 'hono';
 import {
+  ALLOWED_FILES_LABEL,
   canEdit,
+  fileExtension,
+  isAllowedFileName,
   MAX_DOCUMENT_FILES_BYTES,
   MAX_FILE_BYTES,
   type DocumentFile,
@@ -35,6 +38,11 @@ const SELECT_FILE = `SELECT f.*, u.display_name AS uploader_name
 const TOO_LARGE = {
   error: `Files must be ${MAX_FILE_BYTES / 1024 / 1024} MB or smaller`,
   code: 'FILE_TOO_LARGE',
+};
+
+const WRONG_TYPE = {
+  error: `This file type is not supported. Allowed: ${ALLOWED_FILES_LABEL}`,
+  code: 'FILE_TYPE',
 };
 
 function mapFile(row: FileRow): DocumentFile {
@@ -102,6 +110,8 @@ fileRoutes.post('/:id/files', requireAuth, async (c) => {
   const name = cleanFileName(c.req.query('name') ?? '');
   if (!name) return c.json({ error: 'File name is required' }, 400);
 
+  if (!isAllowedFileName(name)) return c.json(WRONG_TYPE, 415);
+
   const declared = Number(c.req.header('Content-Length') ?? 0);
   if (declared > MAX_FILE_BYTES) return c.json(TOO_LARGE, 413);
 
@@ -123,9 +133,13 @@ fileRoutes.post('/:id/files', requireAuth, async (c) => {
   const id = generateId();
   const stored = await getFileStub(c.env, id).fetch('https://file-store/', {
     method: 'PUT',
+    headers: { 'X-File-Extension': fileExtension(name) },
     body: c.req.raw.body,
   });
   if (stored.status === 413) return c.json(TOO_LARGE, 413);
+  if (stored.status === 415) {
+    return c.json({ ...WRONG_TYPE, error: 'The content does not match the file extension' }, 415);
+  }
   if (!stored.ok) return c.json({ error: 'Upload was interrupted' }, 400);
   const { size } = (await stored.json()) as { size: number };
   if (size === 0) {
@@ -183,7 +197,7 @@ fileRoutes.get('/:id/files/:fileId', optionalAuth, async (c) => {
   const stored = await getFileStub(c.env, row.id).fetch('https://file-store/');
   if (!stored.ok || !stored.body) return c.json({ error: 'File not found' }, 404);
 
-  // Always a download with a neutral type: an uploaded HTML or SVG file must never run as a page
+  // Always a download with a neutral type: an uploaded file must never run as a page
   // on this origin. FixedLengthStream sets Content-Length, so the browser can show progress.
   return new Response(stored.body.pipeThrough(new FixedLengthStream(row.size)), {
     headers: {

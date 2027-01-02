@@ -6,6 +6,7 @@ import {
   BookmarkPlus,
   CheckCircle2,
   CloudOff,
+  Copy,
   Download,
   History,
   Keyboard,
@@ -139,6 +140,7 @@ function EditorRoom({
   const [savingTitle, setSavingTitle] = useState(false);
 
   const location = useLocation();
+  const [copying, setCopying] = useState(false);
   const [activeDrawer, setActiveDrawer] = useState<ActiveDrawer>(() =>
     (location.state as { openFiles?: boolean } | null)?.openFiles ? 'files' : null,
   );
@@ -356,6 +358,23 @@ function EditorRoom({
     () => comments.filter((c) => !c.parentId && !c.resolvedAt).length,
     [comments],
   );
+
+  const handleMakeCopy = async () => {
+    setCopying(true);
+    try {
+      const res = await api.duplicateDocument(doc.id, shareToken);
+      toast({ tone: 'success', title: `Created "${res.document.title}"` });
+      navigate(`/doc/${encodeURIComponent(res.document.id)}`);
+    } catch (err) {
+      toast({
+        tone: 'danger',
+        title: 'Could not make a copy',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setCopying(false);
+    }
+  };
 
   const safeSlug = useMemo(
     () =>
@@ -628,6 +647,17 @@ function EditorRoom({
             onClick={() => toggleDrawer('history')}
           >
             <History className="h-4 w-4" />
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="icon"
+            title="Make a copy"
+            aria-label="Make a copy"
+            loading={copying}
+            onClick={() => void handleMakeCopy()}
+          >
+            <Copy className="h-4 w-4" />
           </Button>
 
           <Button

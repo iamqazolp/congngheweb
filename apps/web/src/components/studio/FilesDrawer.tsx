@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import { Download, Paperclip, Trash2, Upload, X } from 'lucide-react';
-import { canEdit, MAX_FILE_BYTES, type DocumentFile, type Role } from '@collabstudio/shared';
+import { ALLOWED_FILES_LABEL, canEdit, MAX_FILE_BYTES, type DocumentFile, type Role } from '@collabstudio/shared';
 import { api } from '@/lib/api';
+import { FILE_ACCEPT, findFileProblem } from '@/lib/file-check';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/Toast';
 import { cn, formatBytes, formatRelativeTime } from '@/lib/utils';
@@ -63,16 +64,10 @@ export function FilesDrawer({
   const uploadAll = async (selected: File[]) => {
     if (!allowUpload || upload) return;
     for (const file of selected) {
-      if (file.size > MAX_FILE_BYTES) {
-        toast({
-          tone: 'danger',
-          title: `"${file.name}" is too large`,
-          description: `Files must be ${maxLabel} or smaller.`,
-        });
-        continue;
-      }
       setUpload({ name: file.name, percent: 0 });
       try {
+        const problem = await findFileProblem(file);
+        if (problem) throw new Error(problem);
         await api.uploadFile(documentId, file, shareToken, (percent) =>
           setUpload({ name: file.name, percent }),
         );
@@ -149,6 +144,7 @@ export function FilesDrawer({
             ref={inputRef}
             type="file"
             multiple
+            accept={FILE_ACCEPT}
             className="sr-only"
             tabIndex={-1}
             aria-label="Choose files to upload"
@@ -187,6 +183,8 @@ export function FilesDrawer({
               </Button>
               <p className="mt-2 text-[12px] text-ink-secondary">
                 or drop them here, up to {maxLabel} each
+                <br />
+                {ALLOWED_FILES_LABEL}
               </p>
             </>
           )}

@@ -153,15 +153,17 @@ def invite_collaborator(page: Page, identifier: str, role: str) -> None:
     search_input = dialog.locator("#invite-search")
     search_input.fill(identifier)
 
-    # Wait for live suggestion button and click or submit form
+    # Wait for live suggestion button and click or submit form. The "@" keeps "bob_1" from
+    # matching "file_bob_1", an account of a suite that runs at the same time.
     time.sleep(0.5)
-    suggestion = dialog.get_by_role("button", name=re.compile(re.escape(identifier), re.I))
+    suggestion = dialog.get_by_role("button", name=re.compile("@" + re.escape(identifier), re.I))
     if suggestion.count() > 0:
         suggestion.first.click()
     else:
         dialog.get_by_role("button", name="Invite").click()
 
-    expect(dialog.get_by_text(re.compile(r"Bob", re.I)).first).to_be_visible(timeout=8000)
+    # The suggestion already shows the name, so wait for the confirmation instead
+    expect(page.get_by_text("Collaborator invited").first).to_be_visible(timeout=8000)
     # Close modal
     dialog.get_by_role("button", name="Done", exact=True).click()
     expect(dialog).to_be_hidden(timeout=5000)
@@ -329,7 +331,7 @@ def run_suite() -> int:
             r.locator("button[aria-label*='More' i], button[aria-label*='Actions' i], button[title*='More' i]").first.click()
 
         open_doc_menu(alice, lifecycle_doc_title)
-        alice.get_by_role("menuitem", name=re.compile("Duplicate", re.I)).click()
+        alice.get_by_role("menuitem", name="Make a copy").click()
         expect(alice.locator("main").get_by_text(re.compile(f"{re.escape(lifecycle_doc_title)}.*Copy", re.I)).first).to_be_visible(timeout=8000)
         log_ok("Duplicated document")
 

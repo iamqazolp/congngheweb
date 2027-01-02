@@ -368,7 +368,7 @@ export const CreateDocumentRequestSchema = z.object({
   template: z.string().optional(),
   customTemplateId: z.string().optional(),
   initialMarkdown: z.string().max(500_000).optional(),
-  /** Yjs state of a text document converted in the browser, base64 encoded. */
+  /** Yjs state of an imported file, converted in the browser and base64 encoded. */
   initialState: z.string().max(MAX_INITIAL_STATE_CHARS).optional(),
 });
 export type CreateDocumentRequest = z.infer<typeof CreateDocumentRequestSchema>;

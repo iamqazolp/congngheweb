@@ -44,6 +44,7 @@ import {
   type Organization,
 } from '@collabstudio/shared';
 import { api } from '@/lib/api';
+import { FILE_ACCEPT } from '@/lib/file-check';
 import { importFile, type ImportResult } from '@/lib/import-file';
 import { useAuth } from '@/context/AuthContext';
 import { LanguageToggle, useI18n } from '@/context/I18nContext';
@@ -396,13 +397,13 @@ export function DashboardPage() {
   const handleDuplicate = async (doc: DocumentRecord) => {
     try {
       const res = await api.duplicateDocument(doc.id);
-      toast({ tone: 'success', title: `Duplicated as "${res.document.title}"` });
+      toast({ tone: 'success', title: `Created "${res.document.title}"` });
       void loadDocuments();
       void loadFolders();
     } catch (err) {
       toast({
         tone: 'danger',
-        title: 'Duplicate failed',
+        title: 'Could not make a copy',
         description: err instanceof Error ? err.message : undefined,
       });
     }
@@ -501,7 +502,7 @@ export function DashboardPage() {
       },
       {
         id: 'duplicate',
-        label: 'Duplicate',
+        label: 'Make a copy',
         icon: <Copy className="h-4 w-4" />,
         onSelect: () => void handleDuplicate(doc),
       },
@@ -929,6 +930,7 @@ export function DashboardPage() {
               ref={importInputRef}
               type="file"
               multiple
+              accept={FILE_ACCEPT}
               aria-label="Choose files to import"
               className="hidden"
               onChange={(e) => {

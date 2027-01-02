@@ -24,6 +24,7 @@
     "@tiptap/pm": "^2.11.5",
     "@tiptap/react": "^2.11.5",
     "@tiptap/starter-kit": "^2.11.5",
+    "jszip": "^3.10.2",
     "lib0": "^0.2.104",
     "lucide-react": "^0.511.0",
     "mammoth": "^1.13.1",

@@ -19,6 +19,7 @@ import type { AppContextEnv } from '../env';
 import { base64ToBytes, generateId } from '../lib/crypto';
 import {
   broadcastRoomEvent,
+  copyDocumentFiles,
   deleteDocumentsWithContent,
   fetchRoomState,
   getDocumentCollaborators,
@@ -216,7 +217,7 @@ documentRoutes.post('/', requireAuth, async (c) => {
   // Seed initial CRDT document content inside CollabRoom Durable Object.
   try {
     let seededFromCustom = false;
-    if (type === 'doc' && initialState) {
+    if (initialState) {
       await seedRoomState(c.env, docId, base64ToBytes(initialState));
       seededFromCustom = true;
     } else if (customTemplateId) {
@@ -441,14 +442,20 @@ documentRoutes.post('/:id/duplicate', requireAuth, async (c) => {
   const newId = generateId();
   const permId = generateId();
   const now = Date.now();
-  const copyTitle = `${src.title} (Copy)`.slice(0, 120);
-  const targetFolderId = src.owner_id === user.id ? src.folder_id : null;
+  const copyTitle = `${src.title.slice(0, 113)} (Copy)`;
+  // Team members get the copy next to the original, everyone else in their personal files
+  const isTeamCopy = Boolean(
+    src.org_id && (await getOrgMembership(c.env.DB, src.org_id, user.id)),
+  );
+  const targetOrgId = isTeamCopy ? src.org_id : null;
+  const targetFolderId =
+    isTeamCopy || (!src.org_id && src.owner_id === user.id) ? src.folder_id : null;
 
   await c.env.DB.batch([
     c.env.DB.prepare(
-      `INSERT INTO documents (id, title, type, owner_id, folder_id, is_starred, share_mode, share_token, deleted_at, created_at, updated_at, last_opened_at)
-       VALUES (?, ?, ?, ?, ?, 0, 'off', NULL, NULL, ?, ?, ?)`,
-    ).bind(newId, copyTitle, src.type, user.id, targetFolderId, now, now, now),
+      `INSERT INTO documents (id, title, type, owner_id, org_id, folder_id, is_starred, share_mode, share_token, deleted_at, created_at, updated_at, last_opened_at)
+       VALUES (?, ?, ?, ?, ?, ?, 0, 'off', NULL, NULL, ?, ?, ?)`,
+    ).bind(newId, copyTitle, src.type, user.id, targetOrgId, targetFolderId, now, now, now),
     c.env.DB.prepare(
       `INSERT INTO document_permissions (id, document_id, user_id, role, invited_by, created_at, updated_at)
        VALUES (?, ?, ?, 'owner', ?, ?, ?)`,
@@ -460,8 +467,14 @@ documentRoutes.post('/:id/duplicate', requireAuth, async (c) => {
     if (liveState.byteLength > 0) {
       await seedRoomState(c.env, newId, liveState);
     }
+    // Guests cannot store files
+    if (!user.isGuest) await copyDocumentFiles(c.env, sourceId, newId, user.id);
   } catch (err) {
-    console.error('[documents:duplicate:seed:error]', err);
+    console.error('[documents:duplicate:error]', err);
+    await deleteDocumentsWithContent(c.env, { documentId: newId }, () =>
+      c.env.DB.prepare('DELETE FROM documents WHERE id = ?').bind(newId).run(),
+    );
+    return c.json({ error: 'The document could not be copied. Try again.' }, 500);
   }
 
   await logActivity(c.env.DB, {

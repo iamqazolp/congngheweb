@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { MAX_FILE_BYTES } from '@collabstudio/shared';
+import { matchesFileType, MAX_FILE_BYTES } from '@collabstudio/shared';
 import type { Env } from './env';
 import { toUint8Array } from './lib/crypto';
 
@@ -28,6 +28,8 @@ export class FileStore extends DurableObject<Env> {
       'CREATE TABLE IF NOT EXISTS chunks (seq INTEGER PRIMARY KEY, data BLOB NOT NULL)',
     );
 
+    // Not sent when an already accepted file is copied
+    const extension = request.headers.get('X-File-Extension');
     const buffer = new Uint8Array(CHUNK_BYTES);
     let used = 0;
     let seq = 0;
@@ -64,6 +66,10 @@ export class FileStore extends DurableObject<Env> {
         }
       }
       flush();
+      if (size > 0 && extension !== null && !this.contentMatches(extension, seq)) {
+        await this.ctx.storage.deleteAll();
+        return Response.json({ error: 'Content does not match' }, { status: 415 });
+      }
     } catch (err) {
       // The client went away halfway: do not keep a partial file
       await this.ctx.storage.deleteAll();
@@ -71,6 +77,23 @@ export class FileStore extends DurableObject<Env> {
       return Response.json({ error: 'Upload interrupted' }, { status: 400 });
     }
     return Response.json({ size });
+  }
+
+  private contentMatches(extension: string, chunkCount: number): boolean {
+    const chunk = (seq: number) =>
+      toUint8Array(
+        this.ctx.storage.sql
+          .exec<{ data: ArrayBuffer }>('SELECT data FROM chunks WHERE seq = ?', seq)
+          .one().data,
+      );
+    const head = chunk(0);
+    if (chunkCount === 1) return matchesFileType(extension, head, head);
+    // The last chunk can be very short, so look at the last two
+    const [a, b] = [chunk(chunkCount - 2), chunk(chunkCount - 1)];
+    const tail = new Uint8Array(a.byteLength + b.byteLength);
+    tail.set(a);
+    tail.set(b, a.byteLength);
+    return matchesFileType(extension, head, tail);
   }
 
   private read(): Response {

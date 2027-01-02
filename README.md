@@ -22,7 +22,7 @@ Built with React 19, Vite, Tailwind CSS v4, TipTap, Yjs CRDT + IndexedDB, Hono o
   - **Command Palette (`Cmd/Ctrl + K`)** and **Keyboard Shortcuts Cheat Sheet (`?`)**
   - **In-App Notifications** (Notification Bell + Inbox) triggered on document invites, role changes, team invites, comment replies, and `@username` mentions in chat/comments
   - **Custom Personal & Team Templates**: save any document/deck/board as a reusable template and start new files from it
-  - **File Import (`.md` / `.txt` → Doc)** and **EN / VI language toggle** persisted in `localStorage`
+  - **File Import** (Word, Markdown and text → Doc, PowerPoint → slides, images → Whiteboard; PDF and Excel are attached), **Make a copy** including attached files, and **EN / VI language toggle** persisted in `localStorage`
 - **Collaborative Document Editor (`doc`)**
   - TipTap rich prose with headings, formatting, task lists, tables, alignment, highlight, and document outline
   - Image drag-and-drop, clipboard paste, and file upload via Cloudflare R2 (`/api/media/upload`, automatic inline fallback when R2 is unbound)

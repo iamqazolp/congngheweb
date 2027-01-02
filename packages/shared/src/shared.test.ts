@@ -11,6 +11,8 @@ import {
   isOwner,
   MSG_ROOM_EVENT,
   roleRank,
+  isAllowedFileName,
+  matchesFileType,
   seedDocFromMarkdown,
   seedYDocFromTemplate,
   unwrapWireFrame,
@@ -86,5 +88,27 @@ describe('seedYDocFromTemplate', () => {
     expect(frag.toString()).toContain('Project Spec');
     expect(frag.toString()).toContain('Item A');
     expect(frag.toString()).toContain('const x = 1;');
+  });
+});
+
+describe('allowed files', () => {
+  const bytes = (text: string) => Uint8Array.from(text, (ch) => ch.charCodeAt(0));
+  const fits = (ext: string, text: string) => matchesFileType(ext, bytes(text), bytes(text));
+
+  it('accepts only the listed extensions', () => {
+    expect(isAllowedFileName('Báo cáo.PDF')).toBe(true);
+    for (const name of ['a.zip', 'a.rar', 'a.exe', 'a.html', 'a.svg', 'a.docm', 'a.pdf.exe', 'pdf']) {
+      expect(isAllowedFileName(name), name).toBe(false);
+    }
+  });
+
+  it('refuses content that does not fit the extension', () => {
+    expect(fits('docx', 'PK\x03\x04 word/document.xml [Content_Types].xml')).toBe(true);
+    expect(fits('docx', 'PK\x03\x04 photo.jpg')).toBe(false);
+    expect(fits('pdf', '%PDF-1.7')).toBe(true);
+    expect(fits('pdf', 'MZ\0')).toBe(false);
+    expect(fits('txt', 'plain')).toBe(true);
+    expect(fits('txt', 'PK\x03\x04\x14\0')).toBe(false);
+    expect(fits('csv', '\xff\xfea\0')).toBe(true);
   });
 });

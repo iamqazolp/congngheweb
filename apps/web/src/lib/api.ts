@@ -327,10 +327,13 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(data),
     }),
-  duplicateDocument: (id: string) =>
-    apiFetch<{ document: DocumentRecord }>(`/api/documents/${encodeURIComponent(id)}/duplicate`, {
-      method: 'POST',
-    }),
+  duplicateDocument: (id: string, shareToken?: string | null) => {
+    const qs = shareToken ? `?shareToken=${encodeURIComponent(shareToken)}` : '';
+    return apiFetch<{ document: DocumentRecord }>(
+      `/api/documents/${encodeURIComponent(id)}/duplicate${qs}`,
+      { method: 'POST' },
+    );
+  },
   deleteDocument: (id: string, permanent = false) =>
     apiFetch<{ ok: boolean }>(
       `/api/documents/${encodeURIComponent(id)}${permanent ? '?permanent=true' : ''}`,
